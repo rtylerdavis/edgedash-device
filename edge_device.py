@@ -1,0 +1,788 @@
+#!/usr/bin/python3 -I
+"""Run the Edge Dashboard kiosk on the Xeneon Edge as a device, not a monitor.
+
+The Edge's EDID is overridden at boot (see README.md) so the kernel marks the
+panel non-desktop. KWin then keeps it out of the desktop entirely, the way it
+treats a VR headset, and offers it for DRM leasing instead. This takes that
+lease and runs the unmodified kiosk inside cage, a single-app Wayland
+compositor, on it.
+
+    edge_device.py kiosk -- CMD...   run CMD on the Edge (edge-kiosk.service)
+    edge_device.py check             lease the Edge once and report what it sees
+    edge_device.py lock-watch        the Edge while the session is locked (see lock_watch)
+    edge_device.py screenshot [--delay SECONDS] [FILE]
+                                     save a PNG of what cage shows (see screenshot)
+
+Standard library only. It speaks the Wayland wire protocol for
+wp_drm_lease_device_v1 (wayland-protocols, staging) and
+zwlr_screencopy_manager_v1 (wlr-protocols) itself.
+"""
+
+import array
+import datetime
+import fcntl
+import json
+import mmap
+import os
+import pathlib
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# -I leaves the script's own folder off the module path.
+sys.path.insert(0, HERE)
+import edge_hw  # noqa: E402
+
+# The Edge's connector (DP-3, HDMI-A-1): set by the installer in the units,
+# otherwise the one the running kernel's EDID override names.
+CONNECTOR = os.environ.get("EDGE_CONNECTOR") or edge_hw.active_override()
+EDGE_SIZES = ((2560, 720), (720, 2560))
+SHIM = os.path.join(HERE, "lease_shim.so")
+KIOSK_UNIT = "edge-kiosk.service"
+# The dashboard's backend, for its lock screen settings.
+DASHBOARD = os.environ.get("EDGE_DASHBOARD_URL", "http://127.0.0.1:8765")
+# While locked, how often the schedule is looked at again.
+LOCK_RECHECK_SECONDS = 30
+
+# While waiting for the Edge, how often to look again at whether it turned up
+# as an ordinary monitor instead (the EDID override missing after a boot).
+DESKTOP_RECHECK_SECONDS = 30
+
+
+def log(message):
+    print(message, flush=True)
+
+
+# -- Wayland ---------------------------------------------------------------
+
+class LeaseRefused(Exception):
+    pass
+
+
+class LeaseClient:
+    """A minimal Wayland client for wp_drm_lease_device_v1.
+
+    KWin keeps a lease only while the client that holds it stays connected,
+    so one of these lives as long as the compositor running on the Edge.
+    """
+
+    def __init__(self):
+        path = os.path.join(os.environ["XDG_RUNTIME_DIR"],
+                            os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+        self.sock.connect(path)
+        self.buf = b""
+        self.fds = []
+        self.next_id = 2
+        self.types = {1: "wl_display"}
+        self.done_callbacks = set()
+        self.devices = set()
+        self.connectors = {}    # object id -> {"device", "name", "description", "withdrawn"}
+        self.leases = {}        # object id -> {"fd", "finished"}
+        self.registry = self.new_id("wl_registry")
+        self.send(1, 1, struct.pack("I", self.registry))     # wl_display.get_registry
+        self.roundtrip()   # globals arrive, lease devices get bound
+        self.roundtrip()   # the devices' connector lists arrive
+
+    def close(self):
+        self.sock.close()
+
+    def new_id(self, interface):
+        oid, self.next_id = self.next_id, self.next_id + 1
+        self.types[oid] = interface
+        return oid
+
+    @staticmethod
+    def string(s):
+        b = s.encode() + b"\0"
+        return struct.pack("I", len(b)) + b + b"\0" * (-len(b) % 4)
+
+    @staticmethod
+    def parse_string(payload, off=0):
+        (n,) = struct.unpack_from("I", payload, off)
+        return payload[off + 4: off + 4 + n - 1].decode(errors="replace")
+
+    def send(self, obj, opcode, payload=b""):
+        self.sock.sendall(struct.pack("II", obj, ((8 + len(payload)) << 16) | opcode) + payload)
+
+    def roundtrip(self):
+        cb = self.new_id("wl_callback")
+        self.send(1, 0, struct.pack("I", cb))                 # wl_display.sync
+        while cb not in self.done_callbacks:
+            self.dispatch()
+        self.done_callbacks.discard(cb)
+
+    def dispatch(self, timeout=None):
+        """Handle whatever arrives within timeout seconds (None blocks)."""
+        readable, _, _ = select.select([self.sock], [], [], timeout)
+        if not readable:
+            return
+        fds = array.array("i")
+        data, anc, _, _ = self.sock.recvmsg(65536, socket.CMSG_SPACE(28 * fds.itemsize))
+        if not data:
+            raise ConnectionError("KWin closed the Wayland connection")
+        for level, kind, cdata in anc:
+            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                fds.frombytes(cdata[: len(cdata) - len(cdata) % fds.itemsize])
+        self.fds.extend(fds)
+        self.buf += data
+        while len(self.buf) >= 8:
+            obj, word = struct.unpack_from("II", self.buf)
+            size = word >> 16
+            if len(self.buf) < size:
+                break
+            self.handle(obj, word & 0xFFFF, self.buf[8:size])
+            self.buf = self.buf[size:]
+
+    def handle(self, obj, op, p):
+        kind = self.types.get(obj)
+        if kind == "wl_display":
+            if op == 0:                                       # error
+                eobj, code = struct.unpack_from("II", p)
+                raise RuntimeError(f"Wayland protocol error on {self.types.get(eobj)} "
+                                   f"{eobj}, code {code}: {self.parse_string(p, 8)}")
+        elif kind == "wl_callback":
+            self.done_callbacks.add(obj)
+        elif kind == "wl_registry" and op == 0:              # global
+            (name,) = struct.unpack_from("I", p)
+            if self.parse_string(p, 4) == "wp_drm_lease_device_v1":
+                dev = self.new_id("wp_drm_lease_device_v1")
+                self.send(self.registry, 0, struct.pack("I", name)
+                          + self.string("wp_drm_lease_device_v1") + struct.pack("II", 1, dev))
+                self.devices.add(dev)
+        elif kind == "wp_drm_lease_device_v1":
+            if op == 0:                                       # drm_fd, read-only, not needed
+                os.close(self.fds.pop(0))
+            elif op == 1:                                     # connector, server-allocated id
+                (cid,) = struct.unpack_from("I", p)
+                self.types[cid] = "wp_drm_lease_connector_v1"
+                self.connectors[cid] = {"device": obj, "withdrawn": False}
+        elif kind == "wp_drm_lease_connector_v1":
+            info = self.connectors[obj]
+            if op == 0:
+                info["name"] = self.parse_string(p)
+            elif op == 1:
+                info["description"] = self.parse_string(p)
+            elif op == 4:                                     # withdrawn
+                info["withdrawn"] = True
+                self.send(obj, 0)                             # destroy
+        elif kind == "wp_drm_lease_v1":
+            if op == 0:                                       # lease_fd
+                self.leases[obj]["fd"] = self.fds.pop(0)
+            elif op == 1:                                     # finished
+                self.leases[obj]["finished"] = True
+
+    def find(self, name):
+        for cid, info in self.connectors.items():
+            if info.get("name") == name and not info["withdrawn"]:
+                return cid
+        return None
+
+    def lease(self, conn):
+        req = self.new_id("wp_drm_lease_request_v1")
+        self.send(self.connectors[conn]["device"], 0, struct.pack("I", req))  # create_lease_request
+        self.send(req, 0, struct.pack("I", conn))                             # request_connector
+        lease = self.new_id("wp_drm_lease_v1")
+        self.leases[lease] = {"fd": None, "finished": False}
+        self.send(req, 1, struct.pack("I", lease))                            # submit
+        while self.leases[lease]["fd"] is None:
+            if self.leases[lease]["finished"]:
+                raise LeaseRefused(f"KWin refused to lease {self.connectors[conn].get('name')}")
+            self.dispatch()
+        return lease, self.leases[lease]["fd"]
+
+
+# -- running on the lease ----------------------------------------------------
+
+def card_path(fd):
+    st = os.fstat(fd)
+    name = os.path.basename(os.path.realpath(
+        f"/sys/dev/char/{os.major(st.st_rdev)}:{os.minor(st.st_rdev)}"))
+    return f"/dev/dri/{name}"
+
+
+def edge_is_desktop_output():
+    """True when KWin uses the Edge as an ordinary monitor."""
+    try:
+        out = subprocess.run(["kscreen-doctor", "-j"], capture_output=True,
+                             text=True, timeout=10, check=True).stdout
+        outputs = json.loads(out)["outputs"]
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError):
+        return False
+    for o in outputs:
+        if not (o.get("enabled") and o.get("connected")):
+            continue
+        size = (o.get("size", {}).get("width"), o.get("size", {}).get("height"))
+        if o.get("name") == CONNECTOR or size in EDGE_SIZES:
+            return True
+    return False
+
+
+DRM_IOCTL_MODE_GETRESOURCES = 0xC04064A0
+DRM_IOCTL_MODE_SETCRTC = 0xC06864A2
+
+
+def lease_crtcs(fd):
+    """The CRTC ids a lease grants (a lease fd shows only its own objects)."""
+    res = bytearray(64)
+    fcntl.ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, res)
+    count = struct.unpack_from("4I", res, 32)[1]
+    ids = array.array("I", [0] * count)
+    res = bytearray(struct.pack("4Q4I4I", 0, ids.buffer_info()[0], 0, 0,
+                                0, count, 0, 0, 0, 0, 0, 0))
+    fcntl.ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, res)
+    return list(ids)
+
+
+def blank(fd):
+    """Switch the leased output off, so the Edge loses its picture.
+
+    On some GPUs handing the lease back does not do this: the last frame cage
+    drew stays on screen, frozen, until the next lease. On others the Edge
+    goes dark by itself. Call only once cage is gone, or it would draw again.
+    """
+    try:
+        for crtc in lease_crtcs(fd):
+            fcntl.ioctl(fd, DRM_IOCTL_MODE_SETCRTC,
+                        struct.pack("QIIIIIII", 0, 0, crtc, 0, 0, 0, 0, 0) + bytes(68))
+    except OSError as e:
+        log(f"could not switch {CONNECTOR} off: {e}")
+        return
+    log(f"switched {CONNECTOR} off")
+
+
+def run_on_lease(client, conn, cmd):
+    lease, fd = client.lease(conn)
+    path = card_path(fd)
+    log(f"leased {CONNECTOR} ({client.connectors[conn].get('description')}) through {path}")
+
+    hidden = {
+        "EDGE_LEASE_FD": str(fd),
+        "EDGE_LEASE_PATH": path,
+        "LD_PRELOAD": SHIM,
+        "LIBSEAT_BACKEND": "noop",          # open devices directly; no seat to take over
+        "WLR_BACKENDS": "drm,libinput",     # not the nested Wayland backend
+        "WLR_DRM_DEVICES": path,
+        "WLR_LIBINPUT_NO_DEVICES": "1",     # the touchscreen only powers up with a picture
+    }
+    env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
+    env.update(hidden)
+    # The kiosk itself gets none of the above; cage sets its WAYLAND_DISPLAY.
+    unset = [arg for key in hidden for arg in ("-u", key)]
+    child = subprocess.Popen(["cage", "-d", "--", "env", *unset, *cmd], env=env, pass_fds=(fd,))
+    # fd stays open here so the output can be switched off once cage is gone.
+
+    def stop(signum, _frame):
+        child.terminate()
+        child.wait(timeout=10)
+        blank(fd)
+        sys.exit(128 + signum)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    pidfd = os.pidfd_open(child.pid)
+    while True:
+        readable, _, _ = select.select([client.sock, pidfd], [], [])
+        if pidfd in readable:
+            code = child.wait()
+            log(f"cage exited with {code}")
+            blank(fd)
+            return code
+        client.dispatch(0)
+        if client.leases[lease]["finished"]:
+            # The Edge was unplugged or switched off. Exit non-zero so systemd
+            # starts us again, and the new run waits for it to come back.
+            log("KWin revoked the lease; stopping cage")
+            child.terminate()
+            child.wait(timeout=10)
+            return 1
+
+
+def kiosk(cmd):
+    if not CONNECTOR:
+        log("no connector set (EDGE_CONNECTOR, or an active EDID override); "
+            "running the kiosk the old way")
+        os.execvp(cmd[0], cmd)
+    client = LeaseClient()
+    waiting_logged = False
+    next_desktop_check = 0.0
+    while True:
+        conn = client.find(CONNECTOR)
+        if conn is not None:
+            return run_on_lease(client, conn, cmd)
+        now = time.monotonic()
+        if now >= next_desktop_check:
+            next_desktop_check = now + DESKTOP_RECHECK_SECONDS
+            if edge_is_desktop_output():
+                log("the Edge is an ordinary monitor (EDID override not active); "
+                    "running the kiosk the old way")
+                client.close()
+                os.execvp(cmd[0], cmd)
+        if not waiting_logged:
+            log(f"waiting for KWin to offer {CONNECTOR} for leasing")
+            waiting_logged = True
+        client.dispatch(DESKTOP_RECHECK_SECONDS)
+
+
+def check():
+    if not CONNECTOR:
+        log("no connector set (EDGE_CONNECTOR, or an active EDID override)")
+        return 1
+    client = LeaseClient()
+    offered = [i.get("name") for i in client.connectors.values() if not i["withdrawn"]]
+    log(f"offered for leasing: {offered or 'nothing'}")
+    conn = client.find(CONNECTOR)
+    if conn is None:
+        log(f"desktop output: {edge_is_desktop_output()}")
+        return 1
+    _, fd = client.lease(conn)
+    res = bytearray(64)
+    fcntl.ioctl(fd, 0xC04064A0, res)    # DRM_IOCTL_MODE_GETRESOURCES
+    _, crtcs, conns, _ = struct.unpack_from("4I", res, 32)
+    log(f"leased through {card_path(fd)}: {crtcs} CRTC, {conns} connector")
+    return 0
+
+
+# -- lock handling -------------------------------------------------------------
+
+def lock_settings():
+    """The dashboard's `lock_screen` settings, or None when it cannot say.
+
+    None counts as "off": with the backend down, the Edge goes dark on lock as
+    it always did, rather than leaving the dashboard up.
+    """
+    try:
+        with urllib.request.urlopen(f"{DASHBOARD}/api/settings", timeout=3) as response:
+            settings = json.load(response).get("lock_screen")
+    except (OSError, ValueError):
+        return None
+    return settings if isinstance(settings, dict) else None
+
+
+def _minutes(text):
+    hours, minutes = str(text).split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+def quiet_since(now, settings):
+    """When the quiet hours `now` falls in began, or None outside them.
+
+    Quiet hours may run across midnight (23:00 to 08:00); equal start and
+    end mean there are none.
+    """
+    try:
+        start, end = _minutes(settings["quiet_start"]), _minutes(settings["quiet_end"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if start == end:
+        return None
+    at = now.hour * 60 + now.minute
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    began = midnight + datetime.timedelta(minutes=start)
+    if start < end:
+        return began if start <= at < end else None
+    if at >= start:
+        return began
+    if at < end:
+        return began - datetime.timedelta(days=1)
+    return None
+
+
+def wants_picture(locked, locked_since, now, settings):
+    """Whether the Edge should be on.
+
+    Unlocked: yes. Locked without the lock screen: no, it goes dark as it
+    always has. Locked with it: yes, except in quiet hours once the session
+    has been locked for `quiet_off_minutes` (counted from the lock, or from
+    the start of the quiet hours if it was locked before them).
+    """
+    if not locked:
+        return True
+    if not settings or settings.get("enabled") is not True:
+        return False
+    began = quiet_since(now, settings)
+    if began is None:
+        return True
+    try:
+        off_after = datetime.timedelta(minutes=max(0, int(settings.get("quiet_off_minutes", 30))))
+    except (TypeError, ValueError):
+        off_after = datetime.timedelta(minutes=30)
+    return now < max(locked_since, began) + off_after
+
+
+def lock_watch():
+    """The Edge while the session is locked: dark, or the lock screen on a schedule.
+
+    On a lease the Edge is outside KWin, so the lock screen no longer covers
+    it and the dashboard, Quick Action tiles included, would stay usable.
+
+    With the dashboard's lock screen off (or its backend unreachable), the
+    kiosk is stopped on lock: that switches the Edge's output off (see
+    blank()) and releases the lease, and the Edge goes to standby.
+
+    With it on, the kiosk keeps running and shows the lock screen itself (it
+    follows the screen locker on its own and unloads the dashboard). This
+    then only applies the quiet hours: there, once the session has been
+    locked for the set time, the kiosk is stopped as above; when they end
+    with the session still locked, it is started again, on the lock screen.
+    """
+    def systemctl(*args):
+        return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
+
+    stopped_by_us = False
+    locked = False
+    locked_since = datetime.datetime.now()
+
+    def apply():
+        nonlocal stopped_by_us
+        now = datetime.datetime.now()
+        settings = lock_settings() if locked else None
+        on = wants_picture(locked, locked_since, now, settings)
+        if not on and not stopped_by_us:
+            if systemctl("is-active", "--quiet", KIOSK_UNIT).returncode == 0:
+                systemctl("stop", KIOSK_UNIT)
+                stopped_by_us = True
+                log("session locked: kiosk stopped" if not (settings or {}).get("enabled")
+                    else "quiet hours: kiosk stopped")
+        elif on and stopped_by_us:
+            systemctl("start", "--no-block", KIOSK_UNIT)
+            stopped_by_us = False
+            log("session unlocked: kiosk started" if not locked else "quiet hours over: kiosk started")
+
+    state = subprocess.run(
+        ["gdbus", "call", "--session", "--dest", "org.freedesktop.ScreenSaver",
+         "--object-path", "/ScreenSaver", "--method", "org.freedesktop.ScreenSaver.GetActive"],
+        capture_output=True, text=True).stdout
+    locked = "true" in state
+    apply()
+    # Unbuffered and split here: select() cannot see lines a file object has
+    # already read ahead, so a lock arriving together with another line would
+    # wait for the next one.
+    monitor = subprocess.Popen(
+        ["gdbus", "monitor", "--session", "--dest", "org.freedesktop.ScreenSaver"],
+        stdout=subprocess.PIPE, bufsize=0)
+    log("watching the screen locker")
+    pending = b""
+    while True:
+        # While locked the schedule is looked at again now and then; unlocked
+        # there is nothing to wait for but the next lock.
+        ready, _, _ = select.select([monitor.stdout], [], [], LOCK_RECHECK_SECONDS if locked else None)
+        if not ready:
+            apply()
+            continue
+        chunk = os.read(monitor.stdout.fileno(), 4096)
+        if not chunk:
+            break
+        pending += chunk
+        while b"\n" in pending:
+            raw, pending = pending.split(b"\n", 1)
+            line = raw.decode(errors="replace")
+            # "/ScreenSaver: org.freedesktop.ScreenSaver.ActiveChanged (true,)"
+            if "org.freedesktop.ScreenSaver.ActiveChanged" in line:
+                now_locked = "(true" in line
+                if now_locked and not locked:
+                    locked_since = datetime.datetime.now()
+                locked = now_locked
+                apply()
+    return monitor.wait() or 1
+
+
+# -- screenshot ---------------------------------------------------------------
+
+# wl_shm formats a screencopy buffer comes in; cage offers XRGB8888.
+SHM_XRGB8888, SHM_ARGB8888 = 1, 0
+SHM_XBGR8888, SHM_ABGR8888 = 0x34324258, 0x34324241
+SCREENCOPY_TIMEOUT = 5
+
+
+def cage_socket():
+    """The Wayland socket cage serves the kiosk on, or None.
+
+    cage takes the first free wayland-N, so the name depends on what started
+    first (cage can get wayland-0 and KWin wayland-1). cage hands
+    it to the kiosk in WAYLAND_DISPLAY; read it there.
+    """
+    def pgrep(*args):
+        return subprocess.run(["pgrep", "-u", str(os.getuid()), *args],
+                              capture_output=True, text=True).stdout.split()
+    for cage in pgrep("-x", "cage"):
+        for child in pgrep("-P", cage):
+            try:
+                with open(f"/proc/{child}/environ", "rb") as f:
+                    env = f.read().split(b"\0")
+            except OSError:
+                continue
+            for item in env:
+                if item.startswith(b"WAYLAND_DISPLAY="):
+                    return item.split(b"=", 1)[1].decode()
+    return None
+
+
+class ScreencopyClient:
+    """A minimal Wayland client for zwlr_screencopy_manager_v1, talking to cage."""
+
+    def __init__(self, display):
+        path = os.path.join(os.environ["XDG_RUNTIME_DIR"], display)
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+        self.sock.connect(path)
+        self.buf = b""
+        self.next_id = 2
+        self.types = {1: "wl_display"}
+        self.done_callbacks = set()
+        self.globals = {}       # interface -> (name, version)
+        self.frame = {}
+        self.registry = self.new_id("wl_registry")
+        self.send(1, 1, struct.pack("I", self.registry))     # wl_display.get_registry
+        self.roundtrip()
+
+    def close(self):
+        self.sock.close()
+
+    def new_id(self, interface):
+        oid, self.next_id = self.next_id, self.next_id + 1
+        self.types[oid] = interface
+        return oid
+
+    def send(self, obj, opcode, payload=b"", fd=None):
+        msg = struct.pack("II", obj, ((8 + len(payload)) << 16) | opcode) + payload
+        if fd is None:
+            self.sock.sendall(msg)
+        else:
+            self.sock.sendmsg([msg], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [fd]))])
+
+    def bind(self, interface, version):
+        name, offered = self.globals[interface]
+        oid = self.new_id(interface)
+        self.send(self.registry, 0, struct.pack("I", name) + LeaseClient.string(interface)
+                  + struct.pack("II", min(version, offered), oid))
+        return oid
+
+    def roundtrip(self):
+        cb = self.new_id("wl_callback")
+        self.send(1, 0, struct.pack("I", cb))                 # wl_display.sync
+        while cb not in self.done_callbacks:
+            self.dispatch()
+        self.done_callbacks.discard(cb)
+
+    def dispatch(self):
+        readable, _, _ = select.select([self.sock], [], [], SCREENCOPY_TIMEOUT)
+        if not readable:
+            raise TimeoutError(f"cage did not answer within {SCREENCOPY_TIMEOUT} s")
+        data = self.sock.recv(65536)
+        if not data:
+            raise ConnectionError("cage closed the Wayland connection")
+        self.buf += data
+        while len(self.buf) >= 8:
+            obj, word = struct.unpack_from("II", self.buf)
+            size = word >> 16
+            if len(self.buf) < size:
+                break
+            self.handle(obj, word & 0xFFFF, self.buf[8:size])
+            self.buf = self.buf[size:]
+
+    def handle(self, obj, op, p):
+        kind = self.types.get(obj)
+        if kind == "wl_display":
+            if op == 0:                                       # error
+                eobj, code = struct.unpack_from("II", p)
+                raise RuntimeError(f"Wayland protocol error on {self.types.get(eobj)} "
+                                   f"{eobj}, code {code}: {LeaseClient.parse_string(p, 8)}")
+        elif kind == "wl_callback":
+            self.done_callbacks.add(obj)
+        elif kind == "wl_registry" and op == 0:              # global
+            (name,) = struct.unpack_from("I", p)
+            interface = LeaseClient.parse_string(p, 4)
+            (n,) = struct.unpack_from("I", p, 4)
+            (version,) = struct.unpack_from("I", p, 8 + n + (-n % 4))
+            self.globals.setdefault(interface, (name, version))
+        elif kind == "zwlr_screencopy_frame_v1":
+            if op == 0:                                       # buffer: format, width, height, stride
+                self.frame["shm"] = struct.unpack_from("IIII", p)
+            elif op == 1:                                     # flags
+                self.frame["y_invert"] = bool(struct.unpack_from("I", p)[0] & 1)
+            elif op == 2:                                     # ready
+                self.frame["ready"] = True
+            elif op == 3:                                     # failed
+                self.frame["failed"] = True
+            elif op == 6:                                     # buffer_done (v3)
+                self.frame["buffer_done"] = True
+
+    def capture(self):
+        """The output as (width, height, rows of RGB bytes), top row first.
+
+        The image is the output's buffer as cage draws it, before any output
+        transform. The Edge runs untransformed (2560x720); a rotated output
+        would come out sideways.
+        """
+        for need in ("wl_shm", "wl_output", "zwlr_screencopy_manager_v1"):
+            if need not in self.globals:
+                raise RuntimeError(f"cage does not offer {need}")
+        shm = self.bind("wl_shm", 1)
+        output = self.bind("wl_output", 1)       # cage on the lease has the one output
+        manager = self.bind("zwlr_screencopy_manager_v1", 3)
+        version = min(3, self.globals["zwlr_screencopy_manager_v1"][1])
+
+        frame = self.new_id("zwlr_screencopy_frame_v1")
+        self.send(manager, 0, struct.pack("IiI", frame, 0, output))   # capture_output, no cursor
+        # From version 3 every buffer type is announced before buffer_done.
+        while not (self.frame.get("buffer_done") if version >= 3 else "shm" in self.frame):
+            self.dispatch()
+        if "shm" not in self.frame:
+            raise RuntimeError("cage offered no shared-memory buffer to copy into")
+        fmt, width, height, stride = self.frame["shm"]
+        if fmt not in (SHM_XRGB8888, SHM_ARGB8888, SHM_XBGR8888, SHM_ABGR8888):
+            raise RuntimeError(f"unexpected pixel format {fmt:#x}")
+
+        size = stride * height
+        fd = os.memfd_create("edge-screenshot", os.MFD_CLOEXEC)
+        try:
+            os.ftruncate(fd, size)
+            pool = self.new_id("wl_shm_pool")
+            self.send(shm, 0, struct.pack("Ii", pool, size), fd=fd)               # create_pool
+            buffer = self.new_id("wl_buffer")
+            self.send(pool, 0, struct.pack("IiiiiI", buffer, 0, width, height, stride, fmt))
+            self.send(frame, 0, struct.pack("I", buffer))                          # copy
+            while not (self.frame.get("ready") or self.frame.get("failed")):
+                self.dispatch()
+            if self.frame.get("failed"):
+                raise RuntimeError("cage refused the capture")
+            with mmap.mmap(fd, size, prot=mmap.PROT_READ) as pixels:
+                # Little-endian XRGB8888 lies in memory as B, G, R, X; XBGR8888 as R, G, B, X.
+                r, b = (2, 0) if fmt in (SHM_XRGB8888, SHM_ARGB8888) else (0, 2)
+                rows = []
+                for y in range(height):
+                    line = pixels[y * stride: y * stride + width * 4]
+                    rgb = bytearray(width * 3)
+                    rgb[0::3], rgb[1::3], rgb[2::3] = line[r::4], line[1::4], line[b::4]
+                    rows.append(bytes(rgb))
+        finally:
+            os.close(fd)
+        if self.frame.get("y_invert"):
+            rows.reverse()
+        return width, height, rows
+
+
+def encode_png(width, height, rows):
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+    raw = b"".join(b"\0" + row for row in rows)     # filter type 0 on every row
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 6))
+            + chunk(b"IEND", b""))
+
+
+def screenshot_path():
+    """A new file in Pictures/Edge, named by the time."""
+    try:
+        pictures = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True,
+                                  text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pictures = ""
+    folder = pathlib.Path(pictures or pathlib.Path.home() / "Pictures") / "Edge"
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = datetime.datetime.now().strftime("edge-%Y%m%d-%H%M%S")
+    path, n = folder / f"{stem}.png", 2
+    while path.exists():
+        path, n = folder / f"{stem}-{n}.png", n + 1
+    return path
+
+
+def desktop(command, **kwargs):
+    """Run a desktop helper (notify-send, wl-copy) without waiting on its output.
+
+    wl-copy forks a child that serves the clipboard; captured pipes would
+    stay open in it and hold this up, so its output goes nowhere.
+    """
+    try:
+        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=10, check=False, **kwargs)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"{command[0]}: {e}")
+
+
+def screenshot(args):
+    """Save a PNG of what cage shows on the Edge, and put it on the clipboard.
+
+    The Edge is outside KWin, so Spectacle cannot see it; cage offers
+    wlr-screencopy instead. Without FILE it goes to Pictures/Edge. The image
+    also goes on the desktop clipboard (wl-copy, through KWin), and a desktop
+    notification says where it is, or why there is none: run from a Quick
+    Action tile, that is the only word of how it went.
+
+    --delay waits first. A tile on the Edge passes a few seconds so the
+    capture misses the tile's own flash, and leaves time to swipe to the page
+    wanted.
+    """
+    delay, target = 0.0, None
+    it = iter(args)
+    for arg in it:
+        if arg == "--delay":
+            try:
+                delay = max(0.0, float(next(it)))
+            except (StopIteration, ValueError):
+                print("--delay needs a number of seconds", file=sys.stderr)
+                return 2
+        elif target is None and not arg.startswith("-"):
+            target = pathlib.Path(arg)
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+    time.sleep(delay)
+
+    def failed(reason):
+        log(f"no screenshot: {reason}")
+        desktop(["notify-send", "-a", "Edge Dash", "-i", "dialog-error",
+                 "Edge screenshot failed", reason])
+        return 1
+
+    display = cage_socket()
+    if display is None:
+        return failed("cage is not running on the Edge (kiosk stopped, or running "
+                      "as an ordinary window)")
+    try:
+        client = ScreencopyClient(display)
+        try:
+            image = encode_png(*client.capture())
+        finally:
+            client.close()
+    except (OSError, RuntimeError) as e:
+        return failed(str(e))
+
+    path = target or screenshot_path()
+    try:
+        path.write_bytes(image)
+    except OSError as e:
+        return failed(f"could not write {path}: {e}")
+    log(str(path))
+    desktop(["wl-copy", "--type", "image/png"], input=image)
+    # x-kde-urls makes Plasma show the picture in the notification and lets
+    # it be dragged from there, as it does for Spectacle's.
+    desktop(["notify-send", "-a", "Edge Dash", "-i", "camera-photo",
+             "-h", f"string:x-kde-urls:{path.resolve().as_uri()}",
+             "Edge screenshot", f"Saved to {path} and copied to the clipboard."])
+    return 0
+
+
+def main(argv):
+    if len(argv) >= 4 and argv[1] == "kiosk" and argv[2] == "--":
+        return kiosk(argv[3:])
+    if argv[1:] == ["check"]:
+        return check()
+    if argv[1:] == ["lock-watch"]:
+        return lock_watch()
+    if argv[1:2] == ["screenshot"]:
+        return screenshot(argv[2:])
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,199 @@
+# edgedash-device
+
+Run [Edge Dash](https://github.com/LabRaTox/EdgeDisplayWidgets) on the
+Corsair Xeneon Edge as a device of its own, instead of as a monitor in your
+desktop.
+
+As a monitor, the Edge is part of the desktop: the cursor wanders onto it,
+windows can open there, it sits in the screen layout, and its touchscreen
+moves the desktop pointer. As a device, the desktop leaves it alone, the way
+it leaves a VR headset alone. Only the dashboard runs on it, and touches go
+straight to the dashboard.
+
+This is a companion to Edge Dash, not part of it, and not affiliated with
+Corsair. Xeneon is a trademark of Corsair.
+
+## Status
+
+Tried so far on one setup: **Fedora 45, KDE Plasma 6 on Wayland, AMD
+graphics (amdgpu)**, with the Edge on a USB-C (USB4) port that carries both
+picture and touch, cage 0.3.1 and wlroots 0.20.2.
+
+Other distributions, desktops and GPUs have not been tried. The installer
+stops on them unless you pass `--unsupported`. If you try one, an issue with
+what happened is very welcome.
+
+## How it works
+
+1. **EDID override at boot.** The kernel loads a copy of the Edge's own EDID
+   with one extra DisplayID block that says "head-mounted VR". The kernel
+   then marks that connector non-desktop (`drm.edid_firmware` on the kernel
+   command line).
+2. **DRM lease.** KDE keeps non-desktop outputs out of the desktop and offers
+   them for leasing instead (the `wp_drm_lease_device_v1` Wayland protocol).
+   `edge_device.py` takes that lease when the kiosk starts.
+3. **cage on the lease.** [cage](https://github.com/cage-kiosk/cage), a
+   single-app Wayland compositor, runs on the leased output with the
+   unchanged Edge Dash kiosk inside. `lease_shim.so`, preloaded into cage
+   only, points cage's device open at the lease and hides the non-desktop
+   flag, which cage would otherwise honour by refusing to draw.
+4. **Touch.** A udev rule lets your user read the Edge's touchscreen, so cage
+   reads it directly, and KDE's own use of it is switched off so touches do
+   not move the desktop cursor.
+5. **Locking.** The desktop's lock screen cannot cover a leased output, so a
+   small watcher stops the kiosk when the session locks (the Edge goes dark)
+   and starts it on unlock.
+
+## Requirements
+
+- Fedora 45 with KDE Plasma, in a Wayland session
+- Edge Dash installed, with its kiosk (`edge-kiosk.service`) running on the
+  Edge as an ordinary monitor
+- `sudo dnf install cage gcc`; everything else it uses (grubby, dracut,
+  kscreen-doctor, kwriteconfig6) comes with Fedora KDE
+- The Edge connected for picture (DisplayPort or USB-C) and for touch (the
+  same USB-C cable, or its USB cable)
+
+## Install
+
+```bash
+git clone https://github.com/rtylerdavis/edgedash-device.git
+cd edgedash-device
+./edge_setup.py install --dry-run   # optional: everything up to the changes
+./edge_setup.py install
+```
+
+The installer:
+
+1. checks the system, and finds the Edge among the connected displays by its
+   EDID;
+2. **shows a three-digit code full screen on the display it found**, and asks
+   you to type that code. If the code shows up on another screen, or on none,
+   press Enter to cancel: nothing has changed at that point. It also checks
+   by itself that the window landed on the right screen;
+3. copies its files to `~/.local/share/edge-device` and builds the shim there;
+4. writes the systemd units and switches off KDE's use of the touchscreen;
+5. runs `root-setup.sh` with sudo for the system part, which builds the
+   override from the EDID on that connector itself and refuses anything that
+   is not a Xeneon Edge.
+
+Then reboot. The Edge comes up as a device with the dashboard on it.
+
+### What it changes
+
+| Where | What |
+|---|---|
+| `~/.local/share/edge-device/` | the scripts and `lease_shim.so` |
+| `~/.config/systemd/user/edge-kiosk.service.d/10-edge-device.conf` | runs Edge Dash's kiosk through the launcher; its own command is kept |
+| `~/.config/systemd/user/edge-lock-watch.service` | the lock watcher |
+| `~/.config/kcminputrc` | the Edge's touchscreen switched off for KDE |
+| `/usr/lib/firmware/edid/xeneon-edge-nondesktop.bin` | the EDID the kernel loads |
+| `/etc/dracut.conf.d/90-xeneon-edge-edid.conf` | puts that file in the initramfs, where the GPU driver loads |
+| `/etc/udev/rules.d/71-xeneon-edge-touch.rules` | touchscreen access for your user |
+| kernel command line | `drm.edid_firmware=<connector>:edid/xeneon-edge-nondesktop.bin`, through grubby, `/etc/kernel/cmdline` and `/etc/default/grub` |
+
+Edge Dash's own installation is not touched, and the drop-in survives
+reinstalling it.
+
+## If a monitor goes dark
+
+The override belongs to a **connector name** (such as `DP-3`), not to the
+Edge. Connector names are numbered across all GPUs in the order they start,
+so adding or swapping a graphics card can move them, and the override can
+then land on a different monitor. That monitor gets the Edge's EDID and stays
+out of the desktop.
+
+To get it back for one boot:
+
+1. While the computer starts, hold Shift or press Esc to show the boot menu
+   (Fedora hides it).
+2. With the entry highlighted, press `e`.
+3. On the line starting with `linux`, delete `drm.edid_firmware=...` up to
+   the next space.
+4. Press Ctrl+X to boot.
+
+Then run `./edge_setup.py install` again to move the override to the Edge's
+current connector, or `./edge_setup.py uninstall` to remove it.
+
+## Moving the Edge to another port
+
+Plug it into the new port and run `./edge_setup.py install` again. On the new
+port the Edge is an ordinary monitor again, so the code is shown there; the
+old kernel argument is replaced.
+
+## Uninstall
+
+```bash
+./edge_setup.py uninstall     # from the clone, or from ~/.local/share/edge-device
+```
+
+Then reboot. The Edge is an ordinary monitor again; KDE uses its touchscreen
+again once you log in.
+
+## Checking on it
+
+```bash
+./edge_setup.py status
+journalctl --user -u edge-kiosk -u edge-lock-watch -b
+python3 -I ~/.local/share/edge-device/edge_device.py check   # with the kiosk stopped
+```
+
+Every lock should log `switched <connector> off` in the kiosk log. `could not
+switch <connector> off` means the Edge kept its last frame.
+
+Harmless lines in the kiosk log: `Failed to drop master`, `failed to get
+read-only DRM FD`, `Failed to create wlr_drm_lease_manager_v1`, the Xwayland
+socket errors, and `Permission denied` for every input device except the
+touchscreen (cage is meant not to get them).
+
+## Screenshots
+
+The desktop cannot see the Edge any more, so Spectacle cannot capture it.
+cage offers the wlroots screencopy protocol instead:
+
+```bash
+python3 -I ~/.local/share/edge-device/edge_device.py screenshot [--delay SECONDS] [FILE]
+```
+
+Without `FILE` the PNG goes to `~/Pictures/Edge/`. It also goes on the
+clipboard, and a notification says where it is. As an Edge Dash quick
+action with `--delay 3`, it misses the tile's own flash and leaves time to
+swipe to the page you want.
+
+## Locking and quiet hours
+
+By default the Edge goes dark while the session is locked. If your Edge Dash
+has a `lock_screen` setting that is switched on, the kiosk keeps running and
+shows that lock screen itself, and the watcher only applies its quiet hours:
+then the Edge goes dark after `quiet_off_minutes` of being locked, and comes
+back when they end.
+
+## Caveats
+
+- If the Edge ever turns up as an ordinary monitor (override missing, an
+  older kernel picked at boot), the kiosk runs the old way, as a window.
+- KDE no longer controls the Edge's brightness.
+- Turning the screens off without locking (idle power-off) leaves the Edge
+  on.
+- After the Edge moves in or out of the desktop (first setup, fallback,
+  replugging while the override is off), Plasma can keep a stale screen edge
+  and push notification popups half off the screen. Restarting Plasma
+  (`systemctl --user restart plasma-plasmashell.service`) or a reboot fixes
+  it.
+- One Edge per computer.
+- The shim depends on how cage opens its device. A new cage or wlroots
+  version could need a change to it.
+
+## Development
+
+```bash
+python3 -I -m unittest discover -s tests
+```
+
+The tests use made-up EDIDs and a fake sysfs. They never touch the real
+hardware, and no real EDID belongs in this repository: a monitor's EDID
+carries its serial number.
+
+## License
+
+MIT

@@ -1,0 +1,5 @@
+__pycache__/
+*.py[co]
+# Built at install time, and an EDID carries the monitor's serial number.
+*.so
+*.bin

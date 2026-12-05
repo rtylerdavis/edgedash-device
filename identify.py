@@ -1,0 +1,112 @@
+"""Show a code full screen on one output, so a person can confirm it is the Edge.
+
+    identify.py --connector DP-3 --code 417 [--timeout SECONDS]
+
+Run with the Python that runs the Edge Dash kiosk, which has PySide6. It
+places the window the way the kiosk places itself: the screen whose name is
+the connector, then full screen there.
+
+On stdout, one line each, for the installer:
+
+    shown NAME        the window is on NAME (checked after it appeared)
+    elsewhere NAME    the compositor put it on NAME instead; exits 4
+    missing           no screen by that name; exits 3
+    typed CODE        digits typed into the window itself, then Enter
+    cancelled         Escape in the window; exits 5
+
+A full-screen window may take the keyboard from the terminal, so digits
+typed into the window count too: the installer compares them.
+"""
+
+import argparse
+import sys
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QRasterWindow
+
+#: How long after showing the window to ask which screen it is on. Qt learns
+#: that from the compositor once the surface is mapped.
+SETTLE_MS = 800
+
+
+def say(line):
+    print(line, flush=True)
+
+
+class CodeWindow(QRasterWindow):
+    def __init__(self, code):
+        super().__init__()
+        self.code = code
+        self.typed = ""
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        w, h = self.width(), self.height()
+        p.fillRect(0, 0, w, h, QColor("#000000"))
+        p.setPen(QColor("#ffffff"))
+        big = QFont()
+        big.setPixelSize(int(min(h * 0.55, w * 0.25)))
+        big.setBold(True)
+        p.setFont(big)
+        p.drawText(0, 0, w, int(h * 0.72), Qt.AlignmentFlag.AlignCenter, self.code)
+        small = QFont()
+        small.setPixelSize(max(14, int(min(h, w) * 0.05)))
+        p.setFont(small)
+        p.setPen(QColor("#bbbbbb"))
+        p.drawText(0, int(h * 0.70), w, int(h * 0.28),
+                   Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
+                   "If this is your Xeneon Edge, type this code in the installer's terminal.\n"
+                   "This screen becomes the dashboard device after a reboot. Escape cancels.")
+        p.end()
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key == Qt.Key.Key_Escape:
+            say("cancelled")
+            QGuiApplication.exit(5)
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if self.typed:
+                say(f"typed {self.typed}")
+            self.typed = ""
+        elif key == Qt.Key.Key_Backspace:
+            self.typed = self.typed[:-1]
+        elif event.text().isdigit():
+            self.typed += event.text()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--connector", required=True)
+    parser.add_argument("--code", required=True)
+    parser.add_argument("--timeout", type=float, default=180)
+    args = parser.parse_args()
+
+    app = QGuiApplication(sys.argv[:1])
+    screen = next((s for s in app.screens() if s.name() == args.connector), None)
+    if screen is None:
+        say("missing")
+        return 3
+
+    window = CodeWindow(args.code)
+    window.setTitle("Edge device setup")
+    window.setScreen(screen)
+    window.setGeometry(screen.geometry())
+    window.showFullScreen()
+
+    def check():
+        # A compositor is free to ignore the requested output; the person
+        # must not confirm a code that showed on another screen.
+        landed = window.screen().name() if window.screen() else ""
+        if landed != args.connector:
+            say(f"elsewhere {landed or 'unknown'}")
+            app.exit(4)
+            return
+        say(f"shown {landed}")
+
+    QTimer.singleShot(SETTLE_MS, check)
+    QTimer.singleShot(int(args.timeout * 1000), lambda: app.exit(0))
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

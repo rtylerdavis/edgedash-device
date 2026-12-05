@@ -1,0 +1,6 @@
+# Xeneon Edge touchscreen (WCH controller, multitouch interface only).
+# Lets the logged-in user open it, so the dashboard's own compositor (cage on a
+# DRM lease from KWin) can read touches directly. The same controller's mouse
+# emulation interface is deliberately left out: cage would read it as a second,
+# pointer-style copy of every touch.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", ATTRS{idVendor}=="27c0", ATTRS{idProduct}=="0859", TAG+="uaccess"

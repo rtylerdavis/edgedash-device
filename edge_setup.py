@@ -1,0 +1,438 @@
+#!/usr/bin/python3 -I
+"""Set up the Xeneon Edge as a device for Edge Dash, or take that back.
+
+    ./edge_setup.py install [--dry-run] [--unsupported]
+    ./edge_setup.py uninstall
+    ./edge_setup.py status
+
+install finds the Edge by its EDID, shows a code full screen on it and asks
+for that code, so nothing changes until a person has seen which screen it
+is. --dry-run stops after that and prints what install would do.
+--unsupported skips the distribution, desktop and GPU checks, for testing
+elsewhere.
+
+Standard library only. See README.md.
+"""
+
+import os
+import pathlib
+import secrets
+import select
+import shlex
+import shutil
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+# -I leaves the script's own folder off the module path.
+sys.path.insert(0, str(HERE))
+import edge_hw  # noqa: E402
+
+DATA = pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local" / "share")
+CONFIG = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config")
+TARGET = DATA / "edge-device"
+UNIT_DIR = CONFIG / "systemd" / "user"
+DROPIN = UNIT_DIR / "edge-kiosk.service.d" / "10-edge-device.conf"
+LOCK_UNIT_NAME = "edge-lock-watch.service"
+LOCK_UNIT = UNIT_DIR / LOCK_UNIT_NAME
+KIOSK_UNIT = "edge-kiosk.service"
+
+#: What install copies into TARGET; lease_shim.so is built there.
+FILES = ("edge_device.py", "edge_hw.py", "edge_setup.py", "identify.py", "lease_shim.c",
+         "root-setup.sh", "71-xeneon-edge-touch.rules", "README.md")
+SUPPORTED = {("fedora", "45")}
+COMMANDS = ("cage", "gcc", "grubby", "dracut", "lsinitrd", "gdbus", "kscreen-doctor",
+            "kwriteconfig6", "kreadconfig6", "sudo", "systemctl")
+#: GPU drivers it has been tried with; nvidia is refused, others warned about.
+DRIVERS_TRIED = {"amdgpu"}
+DRIVERS_EXPECTED = {"amdgpu", "i915", "xe"}
+#: How long the code window may take to appear.
+IDENTIFY_START_SECONDS = 20
+CODE_ATTEMPTS = 3
+
+
+class SetupError(Exception):
+    pass
+
+
+def say(message=""):
+    print(message, flush=True)
+
+
+def run(cmd, check=True, **kwargs):
+    return subprocess.run(cmd, check=check, text=True, **kwargs)
+
+
+# -- what is there ---------------------------------------------------------------
+
+def os_release(path="/etc/os-release"):
+    info = {}
+    try:
+        for line in pathlib.Path(path).read_text().splitlines():
+            key, sep, value = line.partition("=")
+            if sep:
+                info[key] = value.strip().strip('"')
+    except OSError:
+        pass
+    return info
+
+
+def kiosk_unit_file():
+    out = run(["systemctl", "--user", "show", "-P", "FragmentPath", KIOSK_UNIT],
+              check=False, capture_output=True).stdout.strip()
+    return pathlib.Path(out) if out and pathlib.Path(out).is_file() else None
+
+
+def kiosk_exec(unit_text):
+    """Edge Dash's own command for the kiosk, from its unit file.
+
+    The installer fills it in (the system Python, or a virtualenv of its own),
+    so it is read rather than assumed. systemd's prefixes (-, @, +, !, :)
+    belong to the line, not to the command, and are dropped.
+    """
+    command = None
+    for line in unit_text.splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key.strip() == "ExecStart":
+            command = value.strip() or None
+    if not command:
+        return None
+    return command.lstrip("-@+!:")
+
+
+def kiosk_python(command):
+    """The Python the kiosk runs with, which has PySide6 for the code window."""
+    try:
+        first = shlex.split(command)[0]
+    except (ValueError, IndexError):
+        first = ""
+    if os.path.basename(first).startswith("python"):
+        return first
+    return "/usr/bin/python3"
+
+
+def preflight(unsupported):
+    """Problems that stop the install, and warnings that do not."""
+    errors, warnings = [], []
+    if os.geteuid() == 0:
+        errors.append("Run this as yourself, not with sudo; it asks for sudo when it needs it.")
+    release = os_release()
+    distro = (release.get("ID", "?"), release.get("VERSION_ID", "?"))
+    if distro not in SUPPORTED:
+        (warnings if unsupported else errors).append(
+            f"Only Fedora 45 has been tried so far, this is {release.get('PRETTY_NAME', distro)}.")
+    if os.environ.get("XDG_SESSION_TYPE") != "wayland":
+        errors.append("This needs a Wayland session: the Edge is leased from the compositor.")
+    if "KDE" not in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":"):
+        (warnings if unsupported else errors).append(
+            "Only KDE Plasma has been tried so far.")
+    missing = [c for c in COMMANDS if shutil.which(c) is None]
+    if missing:
+        errors.append(f"Missing commands: {', '.join(missing)}.")
+    if kiosk_unit_file() is None:
+        errors.append(f"Edge Dash's {KIOSK_UNIT} was not found; install Edge Dash first.")
+    return errors, warnings
+
+
+def find_edge(connectors, active):
+    """The Edge's connector, and whether our override is already on it."""
+    edges = [c for c in connectors if c["connected"] and c["edge"]]
+    if not edges:
+        shown = ", ".join(f"{c['name']} ({c['model'] or 'no name'})"
+                          for c in connectors if c["connected"]) or "none"
+        raise SetupError("No Xeneon Edge among the connected displays "
+                         f"(connected: {shown}). Is it plugged in for picture?")
+    if len(edges) > 1:
+        raise SetupError("More than one Xeneon Edge is connected; this handles one.")
+    edge = edges[0]
+    return edge, bool(edge["nondesktop"] and active == edge["name"])
+
+
+# -- the confirmation ----------------------------------------------------------------
+
+class Lines:
+    """Whole lines from a file descriptor, without the read-ahead that hides
+    lines from select()."""
+
+    def __init__(self, fd):
+        self.fd, self.pending, self.closed = fd, b"", False
+
+    def read(self):
+        chunk = os.read(self.fd, 4096)
+        if not chunk:
+            self.closed = True
+        self.pending += chunk
+        *lines, self.pending = self.pending.split(b"\n")
+        return [line.decode(errors="replace").strip() for line in lines]
+
+
+def confirm(connector, python):
+    """Show a code on `connector` and have the person type it."""
+    code = str(secrets.randbelow(900) + 100)
+    proc = subprocess.Popen(
+        [python, "-I", str(HERE / "identify.py"), "--connector", connector, "--code", code],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    window = Lines(proc.stdout.fileno())
+    try:
+        shown = False
+        while not shown:
+            ready, _, _ = select.select([proc.stdout], [], [], IDENTIFY_START_SECONDS)
+            if not ready:
+                raise SetupError("The code window did not appear.")
+            for line in window.read():
+                if line.startswith("shown "):
+                    shown = True
+                elif line == "missing":
+                    raise SetupError(f"The desktop has no screen called {connector}, so the "
+                                     "code cannot be shown on it.")
+                elif line.startswith("elsewhere "):
+                    raise SetupError(f"The code window landed on {line.split()[1]} instead of "
+                                     f"{connector}; stopping rather than risk the wrong screen.")
+            if window.closed and not shown:
+                raise SetupError(f"The code window could not start ({python} needs PySide6).")
+
+        say(f"A code is now showing full screen on {connector}.")
+        say("Look at your Xeneon Edge and type the code you see there, then Enter.")
+        say("If the code is on another screen, or on none, just press Enter to cancel.")
+        stdin = Lines(sys.stdin.fileno())
+        attempts = 0
+        while attempts < CODE_ATTEMPTS:
+            ready, _, _ = select.select([sys.stdin, proc.stdout], [], [])
+            answers = []
+            if sys.stdin in ready:
+                answers += stdin.read()
+                if stdin.closed:
+                    return False
+            if proc.stdout in ready:
+                for line in window.read():
+                    if line == "cancelled":
+                        return False
+                    if line.startswith("typed "):
+                        answers.append(line.split()[1])
+                if window.closed:
+                    return False
+            for answer in answers:
+                if answer in ("", "q"):
+                    return False
+                if answer == code:
+                    return True
+                attempts += 1
+                if attempts < CODE_ATTEMPTS:
+                    say("That is not the code on the screen. Try again, or Enter to cancel.")
+        return False
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+# -- what install writes -----------------------------------------------------------------
+
+def systemd_quote(path):
+    text = str(path)
+    return f'"{text}"' if any(ch in text for ch in ' "\\\'') else text
+
+
+def dropin_text(connector, command, target=TARGET):
+    launcher = systemd_quote(target / "edge_device.py")
+    return f"""\
+# Written by edge_setup.py: run the Edge Dash kiosk on the Xeneon Edge as a
+# device, on a DRM lease inside cage. If the Edge turns up as an ordinary
+# monitor (EDID override not active), the launcher runs the original command.
+# Undo with: {target / 'edge_setup.py'} uninstall
+[Unit]
+# While the Edge is unplugged the launcher waits rather than exiting, but a
+# revoked lease exits non-zero; restart without ever giving up.
+StartLimitIntervalSec=0
+
+[Service]
+Environment=EDGE_CONNECTOR={connector}
+ExecStart=
+ExecStart=/usr/bin/python3 -I {launcher} kiosk -- {command}
+"""
+
+
+def lock_unit_text(target=TARGET):
+    return f"""\
+[Unit]
+Description=The Xeneon Edge while the session is locked (edge-device)
+# On a DRM lease the Edge is outside the desktop, so the lock screen does not
+# cover it. Stopping the kiosk releases the lease and the Edge goes dark.
+Documentation=file://{target / 'README.md'}
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -I {systemd_quote(target / 'edge_device.py')} lock-watch
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target
+"""
+
+
+def touch_group(device):
+    return ["--file", "kcminputrc", "--group", "Libinput", "--group", str(device["vendor"]),
+            "--group", str(device["product"]), "--group", device["name"]]
+
+
+def install(dry_run, unsupported):
+    errors, warnings = preflight(unsupported)
+    for warning in warnings:
+        say(f"warning: {warning}")
+    if errors:
+        raise SetupError("\n".join(errors))
+
+    edge, already = find_edge(edge_hw.connectors(), edge_hw.active_override())
+    connector, driver = edge["name"], edge["driver"]
+    if driver == "nvidia" and not unsupported:
+        raise SetupError("The Edge hangs off an NVIDIA GPU; the EDID override has not been "
+                         "tried with NVIDIA's driver.")
+    if driver not in DRIVERS_EXPECTED:
+        say(f"warning: the Edge's GPU uses {driver}, which has not been tried.")
+    elif driver not in DRIVERS_TRIED:
+        say(f"note: the Edge's GPU uses {driver}; so far only {', '.join(sorted(DRIVERS_TRIED))} "
+            "has been tried.")
+
+    command = kiosk_exec(kiosk_unit_file().read_text())
+    if not command:
+        raise SetupError(f"Could not read the kiosk's command from {kiosk_unit_file()}.")
+    touch = edge_hw.touch_devices()
+
+    if already:
+        say(f"The Edge on {connector} is already set up as a device; this updates the files.")
+    else:
+        say(f"Found a Xeneon Edge on {connector} ({driver}).")
+        if not confirm(connector, kiosk_python(command)):
+            raise SetupError("Cancelled. Nothing was changed.")
+        say("Confirmed.")
+
+    plan = [
+        f"copy the files to {TARGET} and build lease_shim.so there",
+        f"write {DROPIN}, so {KIOSK_UNIT} runs on the Edge (connector {connector})",
+        f"write and enable {LOCK_UNIT}",
+        ("switch off KDE's use of the touchscreen ("
+         + (", ".join(d["name"] for d in touch) or "not found, skipped") + ")"),
+        f"with sudo: root-setup.sh install {connector} (EDID override, kernel argument, "
+        "initramfs, touch udev rule)",
+    ]
+    if dry_run:
+        say("Dry run; install would:")
+        for step in plan:
+            say(f"  - {step}")
+        return 0
+
+    TARGET.mkdir(parents=True, exist_ok=True)
+    for name in FILES:
+        shutil.copy2(HERE / name, TARGET / name)
+    run(["gcc", "-shared", "-fPIC", "-O2", "-Wall", "-o", str(TARGET / "lease_shim.so"),
+         str(TARGET / "lease_shim.c"), "-ldl"])
+
+    DROPIN.parent.mkdir(parents=True, exist_ok=True)
+    DROPIN.write_text(dropin_text(connector, command))
+    LOCK_UNIT.write_text(lock_unit_text())
+    run(["systemctl", "--user", "daemon-reload"])
+    run(["systemctl", "--user", "enable", LOCK_UNIT_NAME])
+    run(["systemctl", "--user", "try-restart", LOCK_UNIT_NAME], check=False)
+
+    # The touchscreen goes to cage directly. KDE would otherwise also read it
+    # while the Edge is outside the desktop, and move the cursor with touches.
+    for device in touch:
+        run(["kwriteconfig6", *touch_group(device), "--key", "Enabled", "false"])
+    if not touch:
+        say("warning: the Edge's touchscreen was not found; touch may move the desktop "
+            "cursor after the reboot. Plug in the USB part of the connection and run install again.")
+
+    say("Now the root part; sudo asks for your password.")
+    run(["sudo", "bash", str(TARGET / "root-setup.sh"), "install", connector])
+
+    say()
+    if already:
+        say(f"Updated. Restart the kiosk to use the new files: systemctl --user restart {KIOSK_UNIT}")
+    else:
+        say("Done. Reboot, and the Edge comes up as a device.")
+        say("If a screen stays dark after the reboot, see 'If a monitor goes dark' in README.md:")
+        say("at the boot menu press e and delete the drm.edid_firmware=... argument.")
+    return 0
+
+
+def uninstall():
+    run(["systemctl", "--user", "disable", "--now", LOCK_UNIT_NAME], check=False,
+        capture_output=True)
+    for path in (LOCK_UNIT, DROPIN):
+        path.unlink(missing_ok=True)
+    try:
+        DROPIN.parent.rmdir()
+    except OSError:
+        pass
+    run(["systemctl", "--user", "daemon-reload"])
+    for device in edge_hw.touch_devices():
+        run(["kwriteconfig6", *touch_group(device), "--key", "Enabled", "--delete"], check=False)
+
+    say("Now the root part; sudo asks for your password.")
+    run(["sudo", "bash", str(HERE / "root-setup.sh"), "uninstall"])
+
+    for name in (*FILES, "lease_shim.so"):
+        (TARGET / name).unlink(missing_ok=True)
+    shutil.rmtree(TARGET / "__pycache__", ignore_errors=True)
+    try:
+        TARGET.rmdir()
+    except OSError:
+        pass
+    say()
+    say("Removed. Reboot, and the Edge is an ordinary monitor again; KDE uses its "
+        "touchscreen again after you log in.")
+    return 0
+
+
+def status():
+    def state(*args):
+        return run(["systemctl", "--user", *args], check=False, capture_output=True).stdout.strip()
+
+    active = edge_hw.active_override()
+    say(f"files in {TARGET}:     "
+        + ("yes" if all((TARGET / n).exists() for n in FILES) else "no")
+        + (", shim built" if (TARGET / "lease_shim.so").exists() else ", no shim"))
+    say(f"kiosk drop-in:         {'yes' if DROPIN.exists() else 'no'}")
+    say(f"lock watcher:          {state('is-enabled', LOCK_UNIT_NAME) or 'not installed'}, "
+        f"{state('is-active', LOCK_UNIT_NAME)}")
+    say(f"kiosk:                 {state('is-active', KIOSK_UNIT)}")
+    for device in edge_hw.touch_devices():
+        enabled = run(["kreadconfig6", *touch_group(device), "--key", "Enabled"],
+                      check=False, capture_output=True).stdout.strip()
+        say(f"KDE touch ({device['name']}): {'off' if enabled == 'false' else 'on'}")
+    for c in edge_hw.connectors():
+        if c["connected"]:
+            say(f"{c['name']:<22} {c['model'] or '?'}"
+                + (", non-desktop" if c["nondesktop"] else "")
+                + (", override active" if c["name"] == active else ""))
+    say("Root part (sudo asks for your password):")
+    return run(["sudo", "bash", str(HERE / "root-setup.sh"), "status"], check=False).returncode
+
+
+def main(argv):
+    args = argv[1:]
+    try:
+        if args[:1] == ["install"] and set(args[1:]) <= {"--dry-run", "--unsupported"}:
+            return install("--dry-run" in args, "--unsupported" in args)
+        if args == ["uninstall"]:
+            return uninstall()
+        if args == ["status"]:
+            return status()
+    except SetupError as e:
+        say(str(e))
+        return 1
+    except subprocess.CalledProcessError as e:
+        say(f"failed: {' '.join(map(str, e.cmd))} (exit {e.returncode})")
+        return 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

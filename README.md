@@ -15,13 +15,20 @@ Corsair. Xeneon is a trademark of Corsair.
 
 ## Status
 
-Tried so far on one setup: **Fedora 45, KDE Plasma 6 on Wayland, AMD
+Installed and in use on one setup: **Fedora 45, KDE Plasma 6 on Wayland, AMD
 graphics (amdgpu)**, with the Edge on a USB-C (USB4) port that carries both
 picture and touch, cage 0.3.1 and wlroots 0.20.2.
 
+Device mode itself has also been tried by hand, without the installer, on
+**Omarchy 4.6 (Arch) with Hyprland 0.57 and Intel graphics (xe)**: the
+override, the lease, cage, touch, screenshots, unplugging and suspend work
+there. Locking and the fallback to an ordinary monitor needed fixes, which
+are in but not yet tried there. See [REPORT-omarchy.md](REPORT-omarchy.md).
+
 Other distributions, desktops and GPUs have not been tried. The installer
-stops on them unless you pass `--unsupported`. If you try one, an issue with
-what happened is very welcome.
+stops on other distributions and desktops unless you pass `--unsupported`,
+and without Fedora's boot tools (grubby, dracut) it stops regardless. If you
+try one, an issue with what happened is very welcome.
 
 ## How it works
 
@@ -57,7 +64,9 @@ what happened is very welcome.
 - `sudo dnf install cage gcc`; everything else it uses (grubby, dracut,
   kwriteconfig6) comes with Fedora KDE
 - The Edge connected for picture (DisplayPort or USB-C) and for touch (the
-  same USB-C cable, or its USB cable)
+  same USB-C cable, or its USB cable). A USB-C cable has to carry video: the
+  one that comes with the Edge does, but many others carry only USB 2.0,
+  which gives touch and no picture.
 
 ## Install
 

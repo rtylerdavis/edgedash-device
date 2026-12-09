@@ -12,16 +12,35 @@
  *    compositor seeing it would treat the output as a VR headset and refuse to
  *    draw on it; with the name hidden, wlroots never finds the property.
  *
+ * 3. Every input device but the Edge's touchscreen is refused. cage opens
+ *    each /dev/input/event* it may, and evdev gives every reader every
+ *    event, so a user in the `input` group (as on Arch and Omarchy) would
+ *    otherwise hand the dashboard the laptop's keyboard, keys typed into
+ *    other windows included. A device passes only if its USB ids are listed
+ *    in EDGE_TOUCH_IDS (vendor:product, comma-separated) and udev marked it
+ *    a touchscreen: the same test as 71-xeneon-edge-touch.rules, which
+ *    leaves out the controller's mouse emulation. Without EDGE_TOUCH_IDS
+ *    every input device is refused. The test looks at the device that was
+ *    opened, not at the path, so links and relative paths cannot get past it.
+ *
  * Build: gcc -shared -fPIC -O2 -Wall -o lease_shim.so lease_shim.c -ldl
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
+
+/* The character device major of /dev/input/event* (and mice, js*). */
+#define INPUT_MAJOR 13
 
 static int lease_dup(const char *path)
 {
@@ -30,6 +49,80 @@ static int lease_dup(const char *path)
 	if (!path || !want || !fd || strcmp(path, want) != 0)
 		return -1;
 	return fcntl(atoi(fd), F_DUPFD_CLOEXEC, 3);
+}
+
+/* A small file's contents, read without going through the wrappers below.
+ * Returns the length, or -1. */
+static ssize_t read_small(const char *path, char *buf, size_t size)
+{
+	int fd = syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	ssize_t n = read(fd, buf, size - 1);
+	close(fd);
+	if (n < 0)
+		return -1;
+	buf[n] = '\0';
+	return n;
+}
+
+/* A sysfs attribute such as id/vendor, without its newline. */
+static int read_attr(const char *path, char *buf, size_t size)
+{
+	if (read_small(path, buf, size) < 0)
+		return -1;
+	buf[strcspn(buf, "\n")] = '\0';
+	return 0;
+}
+
+static int listed(const char *ids, const char *id)
+{
+	size_t len = strlen(id);
+	for (const char *p = ids;; p++) {
+		const char *end = strchrnul(p, ',');
+		if ((size_t)(end - p) == len && strncmp(p, id, len) == 0)
+			return 1;
+		if (!*end)
+			return 0;
+		p = end;
+	}
+}
+
+static int is_edge_touchscreen(unsigned int minor)
+{
+	const char *ids = getenv("EDGE_TOUCH_IDS");
+	char path[64], vendor[16], product[16], id[40], udev[8192];
+	if (!ids || !*ids)
+		return 0;
+	snprintf(path, sizeof(path), "/sys/dev/char/%d:%u/device/id/vendor", INPUT_MAJOR, minor);
+	if (read_attr(path, vendor, sizeof(vendor)) < 0)
+		return 0;
+	snprintf(path, sizeof(path), "/sys/dev/char/%d:%u/device/id/product", INPUT_MAJOR, minor);
+	if (read_attr(path, product, sizeof(product)) < 0)
+		return 0;
+	snprintf(id, sizeof(id), "%s:%s", vendor, product);
+	if (!listed(ids, id))
+		return 0;
+	/* udev's database entry for the device, one KEY:VALUE per line; the
+	 * first line has no newline before it. */
+	snprintf(path, sizeof(path), "/run/udev/data/c%d:%u", INPUT_MAJOR, minor);
+	if (read_small(path, udev, sizeof(udev)) <= 0)
+		return 0;
+	const char *want = "E:ID_INPUT_TOUCHSCREEN=1\n";
+	return strncmp(udev, want, strlen(want)) == 0 || strstr(udev, "\nE:ID_INPUT_TOUCHSCREEN=1\n");
+}
+
+/* fd, unless it is an input device other than the Edge's touchscreen. */
+static int guard_input(int fd)
+{
+	struct stat st;
+	if (fd < 0 || fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode) || major(st.st_rdev) != INPUT_MAJOR)
+		return fd;
+	if (is_edge_touchscreen(minor(st.st_rdev)))
+		return fd;
+	close(fd);
+	errno = EACCES;
+	return -1;
 }
 
 static mode_t mode_arg(int flags, va_list ap)
@@ -50,7 +143,7 @@ static mode_t mode_arg(int flags, va_list ap)
 		va_end(ap);                                                 \
 		if (!real)                                                  \
 			real = dlsym(RTLD_NEXT, #name);                     \
-		return real(path, flags, mode);                             \
+		return guard_input(real(path, flags, mode));              \
 	}
 
 #define WRAP_OPENAT(name)                                                   \
@@ -66,7 +159,7 @@ static mode_t mode_arg(int flags, va_list ap)
 		va_end(ap);                                                 \
 		if (!real)                                                  \
 			real = dlsym(RTLD_NEXT, #name);                     \
-		return real(dirfd, path, flags, mode);                      \
+		return guard_input(real(dirfd, path, flags, mode));       \
 	}
 
 WRAP_OPEN(open)
@@ -84,7 +177,7 @@ WRAP_OPENAT(openat64)
 			return fd;                                          \
 		if (!real)                                                  \
 			real = dlsym(RTLD_NEXT, #name);                     \
-		return real(path, flags);                                   \
+		return guard_input(real(path, flags));                    \
 	}
 
 WRAP_OPEN_2(__open_2)

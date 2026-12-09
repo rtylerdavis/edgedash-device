@@ -269,6 +269,8 @@ def run_on_lease(client, conn, cmd):
         "EDGE_LEASE_FD": str(fd),
         "EDGE_LEASE_PATH": path,
         "LD_PRELOAD": SHIM,
+        # The shim lets cage open this touchscreen and no other input device.
+        "EDGE_TOUCH_IDS": ":".join(edge_hw.TOUCH_IDS),
         "LIBSEAT_BACKEND": "noop",          # open devices directly; no seat to take over
         "WLR_BACKENDS": "drm,libinput",     # not the nested Wayland backend
         "WLR_DRM_DEVICES": path,

@@ -92,7 +92,9 @@ case "${1:-status}" in
         rebuild_initramfs
         rm -f "$FW" "$UDEV_RULE"
         udevadm control --reload
-        printf '' > /sys/module/drm/parameters/edid_firmware
+        # One NUL byte, not an empty string: a parameter in sysfs only changes
+        # on a write, and printf '' writes nothing.
+        printf '\0' > /sys/module/drm/parameters/edid_firmware
         echo "done; reboot (or replug the Edge) to get it back as a normal monitor"
         bash "$0" status ;;
     status)

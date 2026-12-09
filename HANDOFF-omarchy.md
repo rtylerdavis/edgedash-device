@@ -134,8 +134,8 @@ Stop and report if:
    `gh repo clone rtylerdavis/edgedash-device ~/edgedash-device`. If that
    is not possible, ask the user to copy the repository over.
 2. **Packages** (the user runs it):
-   `sudo pacman -S --needed cage base-devel drm_info wayland-utils`.
-   drm_info shows connector properties; wayland-utils has `wayland-info`.
+   `sudo pacman -S --needed cage base-devel drm-info wayland-utils`.
+   drm_info (package drm-info) shows connector properties; wayland-utils has `wayland-info`.
 3. **Edge Dash**, from upstream, the way its README says for Arch:
    - download the package from the latest release:
      `gh release download -R LabRaTox/EdgeDisplayWidgets -p '*x86_64.pkg.tar.zst' -D ~/edge-test`
@@ -217,7 +217,8 @@ Watch for the connector name changing after the replug (USB-C, docks, MST).
 The override goes by name; if the name moves, write it down.
 
 To undo (a reboot does it too): the user runs
-`printf '' | sudo tee /sys/module/drm/parameters/edid_firmware`, then
+`printf '\0' | sudo tee /sys/module/drm/parameters/edid_firmware >/dev/null`
+(a NUL byte: an empty write changes nothing, and never use echo), then
 replugs the Edge.
 
 ## Phase 4: the lease
@@ -430,7 +431,7 @@ calls grubby and dracut, which are not here. Undo by hand, in this order:
 2. The user runs:
 
    ```bash
-   printf '' | sudo tee /sys/module/drm/parameters/edid_firmware
+   printf '\0' | sudo tee /sys/module/drm/parameters/edid_firmware >/dev/null
    sudo rm /usr/lib/firmware/edid/xeneon-edge-nondesktop.bin /etc/udev/rules.d/71-xeneon-edge-touch.rules
    sudo udevadm control --reload
    ```

@@ -40,6 +40,26 @@ Read this whole file before running anything. Once the repository is cloned
 - Keep notes as you go in `~/edge-test/notes.md`. The report is described at
   the end.
 
+## Asking the desktop session
+
+The Claude session on the desktop that wrote this file is named
+**`edgedash-device-4b`**. It has the full history of how device mode was
+built and why. With Remote Control on in both sessions, you can message it.
+
+- At the start, run `ListAgents`. If `edgedash-device-4b` is not listed, ask
+  the user to run `/remote-control` in both sessions, then list again. If it
+  still does not show, carry on with this file alone; it is meant to be
+  enough.
+- Message it when you are stuck on something this file and the code do not
+  answer: why something is done the way it is, how a log line looked on KDE,
+  whether a result is expected. Ask one specific question per message, with
+  the evidence (command, output, versions). Keep going on anything that does
+  not depend on the answer.
+- Do not send EDID bytes, and do not send anything the user would not want on
+  the desktop.
+- When the report is done, send it there too (the file's contents, or the
+  commit if the user had you push it), as well as telling the user.
+
 ## What device mode is
 
 1. **EDID override.** The kernel loads a copy of the Edge's EDID with one
@@ -74,9 +94,9 @@ one.
 | installer checks | `edge_setup.py` `COMMANDS`, `preflight()` | needs grubby, dracut, lsinitrd, kscreen-doctor, kwriteconfig6, kreadconfig6 | missing commands stop it even with `--unsupported`; expected, do not install KDE tools to get past it |
 | kernel argument | `root-setup.sh` `add_arg`, `remove_arg` | grubby, `/etc/kernel/cmdline`, `/etc/default/grub` | Omarchy's bootloader (believed to be Limine with `/etc/default/limine`; verify) |
 | EDID in the initramfs | `root-setup.sh` | dracut `install_items`, lsinitrd | mkinitcpio `FILES=()`, lsinitcpio |
-| "is the Edge an ordinary monitor?" | `edge_device.py` `edge_is_desktop_output()` | `kscreen-doctor -j` | `hyprctl monitors -j`; without kscreen-doctor this returns False, so the fallback never fires (Phase 8) |
+| "is the Edge an ordinary monitor?" | `edge_device.py` `edge_is_desktop_output()` | `kscreen-doctor -j` | without kscreen-doctor this returns False, so the fallback never fires; candidates are the kernel's own non-desktop flag (any desktop) or `hyprctl monitors -j` (Phase 8) |
 | desktop stops reading touch | `edge_setup.py` `touch_group()` | kwriteconfig6 into kcminputrc | a Hyprland `device` block with `enabled = false` |
-| lock state | `edge_device.py` `lock_watch()` | `org.freedesktop.ScreenSaver` GetActive and ActiveChanged | unknown: hyprlock and hypridle may not provide it (Phase 7) |
+| lock state | `edge_device.py` `lock_watch()` | `org.freedesktop.ScreenSaver` GetActive and ActiveChanged | unknown: hyprlock and hypridle may not provide it; candidates are logind's `LockedHint` (any desktop that sets it) and Hyprland's `hyprland-lock-notify-v1` (Phase 7) |
 | code window on the Edge | `identify.py` | Qt `setScreen` then full screen; KWin honours it | does Hyprland? (Phase 2) |
 | screenshot notification | `edge_device.py` `screenshot()` | `x-kde-urls` hint | mako ignores unknown hints; harmless |
 
@@ -301,7 +321,26 @@ Omarchy locks with hyprlock (through hypridle). The watcher expects
 busctl --user status org.freedesktop.ScreenSaver 2>&1 | head -5
 gdbus call --session --dest org.freedesktop.ScreenSaver --object-path /ScreenSaver \
     --method org.freedesktop.ScreenSaver.GetActive
+wayland-info | grep -i lock_notif
+ls /usr/share/hyprland-protocols/protocols/ 2>/dev/null | grep -i lock
 ```
+
+Two replacements for the ScreenSaver interface are in view, and this phase
+should say which one works here:
+
+- **logind's `LockedHint`.** KDE's locker, GNOME and niri set it, so a
+  watcher reading it would work on most desktops with no per-desktop code.
+  The question is whether anything on Omarchy sets it (the polling loop
+  below shows it).
+- **Hyprland's `hyprland-lock-notify-v1`.** hypridle learns about locks
+  through this Hyprland-only Wayland protocol. If `wayland-info` lists a
+  `lock_notif...` global, read its XML (from the `hyprland-protocols`
+  package, under `/usr/share/hyprland-protocols/protocols/`) and note its
+  interfaces and events. `edge_device.py` already speaks the Wayland wire
+  protocol by hand (`LeaseClient`), so a watcher could bind it the same way.
+  If time allows and the user agrees, a throwaway script in `~/edge-test/`
+  that binds it and prints its events during a lock and unlock is the best
+  evidence; do not put it in the repository.
 
 Then start these in the background, each into its own log in `~/edge-test/`:
 
@@ -345,10 +384,22 @@ the Edge stays on then (on KDE it does; it is a known caveat).
    user clears the live parameter and replugs, so the Edge comes back as an
    ordinary monitor. On KDE the launcher notices within 30 seconds and runs
    the kiosk as a window. Here it is expected to keep waiting, because
-   kscreen-doctor is missing. Confirm from the log, and check that
-   `hyprctl monitors -j` lists the Edge by connector name or by its 2560x720
-   size, which is what a Hyprland version of `edge_is_desktop_output()`
-   would read.
+   kscreen-doctor is missing. Confirm from the log.
+
+   Then check two possible replacements for the kscreen-doctor check:
+
+   - **The kernel's own flag**, which would work on any desktop:
+     `python3 -I edge_hw.py find` should now show the Edge with
+     `"nondesktop": false`. The idea is that once the kernel no longer marks
+     the Edge non-desktop, every compositor treats it as an ordinary
+     monitor, so the launcher could read sysfs (`edge_hw.connectors()`)
+     instead of asking the desktop. Confirm that the flag and Hyprland agree
+     both ways: the flag is false exactly when `hyprctl monitors -j` lists the
+     Edge, and true (after setting the parameter again and replugging) when
+     it does not. Note any moment where they disagree, such as just after a
+     replug.
+   - **Hyprland's own view:** `hyprctl monitors -j` lists the Edge by
+     connector name or by its 2560x720 size.
 
 ## Phase 9: the boot side (look, do not change)
 
@@ -404,7 +455,10 @@ will carry it back to the desktop. Keep it short and factual:
 3. **For each row of the KDE table above:** the Hyprland or Arch counterpart
    you confirmed, with the exact command or config.
 4. **Locking:** what happened on lock, and which signal to use on Omarchy,
-   with evidence.
-5. **Anything else:** surprises, suspend and resume, connector names moving,
+   with evidence. Say in particular whether `LockedHint` follows the lock
+   here, and what `hyprland-lock-notify-v1` offers.
+5. **The monitor check:** whether the kernel's non-desktop flag agreed with
+   Hyprland in every case in Phase 8.
+6. **Anything else:** surprises, suspend and resume, connector names moving,
    and anything you changed that is still in place (branch, commits, files
    outside the repository, Hyprland config).

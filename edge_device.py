@@ -289,7 +289,9 @@ def run_on_lease(client, conn, cmd):
         child.terminate()
         child.wait(timeout=10)
         blank(fd)
-        sys.exit(128 + signum)
+        # SIGTERM is systemd stopping the unit, the lock watcher included: a
+        # clean exit, or the unit would show as failed after every stop.
+        sys.exit(0 if signum == signal.SIGTERM else 128 + signum)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 

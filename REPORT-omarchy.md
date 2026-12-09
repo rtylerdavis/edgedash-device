@@ -67,3 +67,45 @@ Setup detour: the first try gave USB only (USB 2.0 hub and HID, touch controller
 
 Still in place: branch omarchy-test at dcf0ab9 (your two commits, no local ones), lease_shim.so in the clone; Edge Dash 1.9.0 with its two services enabled; cage, drm-info, wayland-utils; ~/.config/hypr/edge-dashboard.conf (not sourced); empty /usr/lib/firmware/edid/; ~/edge-test (notes, logs with serial redacted, screenshots, lock_notify.py).
 Removed: the drop-in, firmware file, udev rule, live parameter (empty), Hyprland device change (hyprctl reload), EDID copy, keys.txt. User confirmed the Edge is an ordinary monitor with the dashboard again.
+
+## 7. Re-test of ef28662
+
+Re-tested 2026-12-09, 14:41 to 14:57, same laptop, Corsair cable on DP-1 (the Edge's USB side behind its own USB 2.0 hub at usb 3-1). Clone at ef28662, `lease_shim.so` rebuilt, `python3 -I -m unittest discover -s tests`: 41 tests OK. `edge_hw.py find`: DP-1 connected, "edge": true. Baseline: stock kiosk "placed on DP-1 2048x576". **A, B and C all work.** One finding for the port (no touch after the fallback, see C), and the ordinary-mode touch mapping from section 6 is now tested and works.
+
+Before the re-test:
+
+- After the reboot for updates the stock kiosk filled the laptop screen. Cause: the Edge was not attached at that boot (DP-1 to DP-3 disconnected, no 1b1c USB device, no Type-C partner; its hub had disconnected at 14:21:14 and 14:22:29, before the reboot). Upstream 1.9.0 (`qml_kiosk/main.py`) goes fullscreen on the only screen when `pick_screen()` finds nothing and EDGE_OUTPUT is unset. Nothing of ours was involved.
+- **The user is no longer in `input`.** Omarchy migration `~/.local/share/omarchy/migrations/1787865477.sh` ("Drop the default input group grant, which allowed unprivileged keylogging") ran `gpasswd -d tyler input` at 13:21:05, in the update before the first test. That session kept its old group list until the 14:23 reboot, so the first test ran with `input` and this one without. On current Omarchy the udev rule is needed, as on Fedora; it was installed for this re-test.
+
+**A. Device mode: works.**
+
+- Parameter set, replug: `edge_hw.py find` gives DP-1 "nondesktop": true, "active_override": "DP-1". `hyprctl monitors all` lists DP-1 with disabled=true (the first test saw it gone from the list). User: Edge dark.
+- Touch controller came and went (4 s each) while the Edge had no picture, as before; it returned when cage modeset.
+- Kiosk log: `leased DP-1 through /dev/dri/card0` (no description), cage "Modesetting with 2560x720 @ 60.266 Hz", `kiosk: placed on DP-1 2560x720`.
+- udev rule: event19 (ID_INPUT_TOUCHSCREEN=1) has `user:tyler:rw-`, event20 (ID_INPUT_MOUSE=1) no user ACL. cage's `/proc/<pid>/fd`: only `/dev/input/event19` (plus card0 and renderD128); "Permission denied" for event0 to event18 and event20.
+- Hyprland touch off live: `hyprctl eval 'hl.device({ name = "wch.cn-touchscreen-1", enabled = false })'` and the same for `"wch.cn-touchscreen"`, both "ok".
+- User: dashboard on the Edge, taps and swipes work, laptop cursor stays still.
+- One "connector DP-1: Atomic commit failed: Device or resource busy" at 14:46:34 during normal running, no visible effect (as in the first test). Harmless cage line: "Input device wch.cn TouchScreen cannot be mapped to an output device".
+
+**B. Lock watcher (225891b, 2a4fbf2): works.**
+
+- `python3 -I edge_device.py lock-watch` first line: "watching the screen locker (hyprland_lock_notifier_v1)".
+- Lock, 14:47:46: watcher "session locked: kiosk stopped"; kiosk "switched DP-1 off"; systemd "Stopped". User: the Edge went dark at once, its "no signal" message came about 10 s later, then it slept.
+- While locked (sampled every second): `is-active`/`is-failed` went deactivating, then **inactive**, never failed.
+- Unlock, 14:48:01: watcher "session unlocked: kiosk started"; `leased DP-1 through /dev/dri/card0`; `kiosk: placed on DP-1 2560x720`. User: dashboard back at once and working. cage again held only event19.
+
+**C. Fallback (beef449): works, with a touch gap.**
+
+- `printf '\0' | sudo tee /sys/module/drm/parameters/edid_firmware >/dev/null`: reads back empty (14:49:13). Replug: DP-1 disconnected 14:49:24, connected 14:49:41.
+- Kiosk log: 14:49:41 cage "'DP-1' connected", modeset; "kiosk: target display appeared: DP-1"; then **"the Edge is an ordinary monitor now (EDID override not active); stopping cage"**, in the same 1 s sample in which Hyprland listed DP-1 at 2560x720. Then "The Wayland connection broke. Did the Wayland compositor die?", "Main process exited, code=exited, status=1/FAILURE", "Failed with result 'exit-code'"; 14:49:44 "Scheduled restart job, restart counter is at 1"; **"the Edge is an ordinary monitor (EDID override not active); running the kiosk the old way"**; 14:49:45 **"kiosk: placed on DP-1 2048x576"**.
+- **0 "Atomic commit failed"** (first test: 34+). User: no flashing or flicker; the dashboard came up at once as an ordinary second monitor.
+- The restart goes through a failed result (the kiosk exits 1 when cage goes away). Restart=on-failure covers it; sampled at 1 s the unit read "activating", never "failed".
+- **Finding: no touch after the fallback.** The dashboard stayed live (CPU widget, heartbeat seq counting) but ignored taps, because Hyprland's touch for the Edge was still off from A. Live, `hyprctl reload` undoes that. But if an install makes it lasting (`hl.device({ ... enabled = false })` in the Lua config, as section 3 suggests), every fallback leaves the Edge with no touch until someone edits the config. Either the fallback turns Hyprland's touch for the Edge back on (live `hl.device({ name = ..., enabled = true })` before running the old way), or the switch-off stays live-only and the launcher applies it while cage runs.
+
+**Ordinary mode on Hyprland (stock Edge Dash, after cleanup):**
+
+- With Hyprland's touch back on (`hyprctl reload`), touches on the Edge acted on the laptop screen (`input:touchdevice:output` is "[[Auto]]").
+- **Touch mapping, now tested:** `hyprctl eval 'hl.device({ name = "wch.cn-touchscreen-1", output = "DP-1" })'` gives "ok". User: touch stays on the Edge and works with the laptop screen focused; the laptop is unaffected. Mapping the multitouch device alone was enough. It survived a replug of the Edge (device re-created). Live only; the lasting form would be the same `hl.device` call in the Lua config, or in Edge Dash's own Hyprland snippet. Not written.
+- After the final replug the stock kiosk logged "target display gone: DP-1", "target display appeared: DP-1", "placed on DP-1 2048x576". The window was fullscreen (state 2; workspace 11 `hasfullscreen` true) but the Omarchy bar (`omarchy-bar`, top layer) was drawn over it. `systemctl --user restart edge-kiosk` cleared it. Likely cause: Hyprland hides top-layer surfaces when a window goes fullscreen, and the bar recreated its layer on the new DP-1 after the kiosk was already fullscreen. Not device mode; upstream or Hyprland.
+
+**Cleanup:** drop-in removed (unit back to `/usr/lib/systemd/user/edge-kiosk.service`), kiosk restarted; firmware file and udev rule removed by the user, `udevadm control --reload`; parameter empty; `hyprctl reload`; EDID copy deleted; lock watcher and samplers stopped. User replugged: the Edge is an ordinary monitor with the dashboard (after the kiosk restart above). Still in place: the live touch mapping on DP-1 (until the next Hyprland reload or login); the clone at ef28662 with `lease_shim.so`; logs `~/edge-test/lock-watch-retest.log`, `retest-kiosk-state.log` and `retest-dp1-state.log`.

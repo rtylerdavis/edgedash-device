@@ -49,6 +49,9 @@ KIOSK_UNIT = "edge-kiosk.service"
 DASHBOARD = os.environ.get("EDGE_DASHBOARD_URL", "http://127.0.0.1:8765")
 # While locked, how often the schedule is looked at again.
 LOCK_RECHECK_SECONDS = 30
+#: lock-watch's exit status when nothing says when the session locks. Its unit
+#: does not restart on it (RestartPreventExitStatus in edge_setup.py).
+NO_LOCK_SOURCE = 3
 
 # How often to look again at whether the Edge is an ordinary monitor (the EDID
 # override not active, after a boot or because it was cleared), while waiting
@@ -436,11 +439,188 @@ def wants_picture(locked, locked_since, now, settings):
     return now < max(locked_since, began) + off_after
 
 
+def screensaver_states(lines):
+    """The lock states in lines from gdbus monitor, oldest first.
+
+    "/ScreenSaver: org.freedesktop.ScreenSaver.ActiveChanged (true,)"
+    """
+    states = []
+    for raw in lines:
+        line = raw.decode(errors="replace") if isinstance(raw, bytes) else raw
+        if "org.freedesktop.ScreenSaver.ActiveChanged" in line:
+            states.append("(true" in line)
+    return states
+
+
+class ScreenSaverLock:
+    """Locks from org.freedesktop.ScreenSaver, through gdbus (KDE).
+
+    Owning the name is not enough: Omarchy's shell owns it with only Inhibit
+    and UnInhibit, so it never says anything about locks. GetActive has to
+    answer.
+    """
+
+    name = "org.freedesktop.ScreenSaver"
+
+    def __init__(self):
+        # Unbuffered and split in read(): select() cannot see lines a file
+        # object has already read ahead, so a lock arriving together with
+        # another line would wait for the next one. Started before asking for
+        # the state, so a lock in between is not missed.
+        self.monitor = subprocess.Popen(
+            ["gdbus", "monitor", "--session", "--dest", self.name],
+            stdout=subprocess.PIPE, bufsize=0)
+        self.pending = b""
+        result = subprocess.run(
+            ["gdbus", "call", "--session", "--dest", self.name, "--object-path", "/ScreenSaver",
+             "--method", "org.freedesktop.ScreenSaver.GetActive"],
+            capture_output=True, text=True)
+        answer = result.stdout.strip()
+        if result.returncode != 0 or answer not in ("(true,)", "(false,)"):
+            self.monitor.kill()
+            self.monitor.wait()
+            raise LookupError((result.stderr.strip() or answer or "no answer").splitlines()[0])
+        self.locked = answer == "(true,)"
+
+    def fileno(self):
+        return self.monitor.stdout.fileno()
+
+    def read(self):
+        """The lock states that arrived, oldest first; None once gdbus is gone."""
+        chunk = os.read(self.fileno(), 4096)
+        if not chunk:
+            return None
+        *lines, self.pending = (self.pending + chunk).split(b"\n")
+        return screensaver_states(lines)
+
+
+class HyprlandLock:
+    """Locks from Hyprland's hyprland_lock_notifier_v1 (hyprland-protocols).
+
+    Hyprland sends locked and unlocked whenever a client takes or lets go of
+    ext-session-lock, so it works whatever the locker is. On Omarchy it is the
+    only lock signal there is: no ScreenSaver.GetActive, and logind's
+    LockedHint stays false (REPORT-omarchy.md). Version 1: the notifier's
+    requests are destroy (0) and get_lock_notification (1, new_id); the
+    notification's events are locked (0) and unlocked (1), with no arguments.
+    """
+
+    name = "hyprland_lock_notifier_v1"
+
+    def __init__(self, sock=None):
+        if sock is None:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+            try:
+                sock.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"],
+                                          os.environ.get("WAYLAND_DISPLAY", "wayland-0")))
+            except (OSError, KeyError):
+                sock.close()
+                raise
+        self.sock = sock
+        self.buf = b""
+        self.next_id = 2
+        self.types = {1: "wl_display"}
+        self.done_callbacks = set()
+        self.globals = {}       # interface -> registry name
+        self.states = []
+        try:
+            registry = self.new_id("wl_registry")
+            self.send(1, 1, struct.pack("I", registry))           # wl_display.get_registry
+            self.roundtrip()
+            if self.name not in self.globals:
+                raise LookupError("the compositor does not offer it")
+            notifier = self.new_id(self.name)
+            self.send(registry, 0, struct.pack("I", self.globals[self.name])
+                      + LeaseClient.string(self.name) + struct.pack("II", 1, notifier))
+            self.send(notifier, 1, struct.pack("I", self.new_id("hyprland_lock_notification_v1")))
+            self.roundtrip()
+        except BaseException:
+            self.sock.close()
+            raise
+        # The watcher starts with the session, unlocked. Should the compositor
+        # say "locked" for a session that is locked already, it is here.
+        self.locked = bool(self.states) and self.states[-1]
+        self.states = []
+
+    def new_id(self, interface):
+        oid, self.next_id = self.next_id, self.next_id + 1
+        self.types[oid] = interface
+        return oid
+
+    def send(self, obj, opcode, payload=b""):
+        self.sock.sendall(struct.pack("II", obj, ((8 + len(payload)) << 16) | opcode) + payload)
+
+    def roundtrip(self):
+        cb = self.new_id("wl_callback")
+        self.send(1, 0, struct.pack("I", cb))                     # wl_display.sync
+        while cb not in self.done_callbacks:
+            readable, _, _ = select.select([self.sock], [], [], 5)
+            if not readable:
+                raise TimeoutError("the compositor did not answer")
+            self.feed(self.sock.recv(65536))
+        self.done_callbacks.discard(cb)
+
+    def feed(self, data):
+        if not data:
+            raise ConnectionError("the compositor closed the Wayland connection")
+        self.buf += data
+        while len(self.buf) >= 8:
+            obj, word = struct.unpack_from("II", self.buf)
+            size = word >> 16
+            if len(self.buf) < size:
+                break
+            self.handle(obj, word & 0xFFFF, self.buf[8:size])
+            self.buf = self.buf[size:]
+
+    def handle(self, obj, op, p):
+        kind = self.types.get(obj)
+        if kind == "wl_display" and op == 0:                      # error
+            eobj, code = struct.unpack_from("II", p)
+            raise RuntimeError(f"Wayland protocol error on {self.types.get(eobj)} "
+                               f"{eobj}, code {code}: {LeaseClient.parse_string(p, 8)}")
+        if kind == "wl_callback":
+            self.done_callbacks.add(obj)
+        elif kind == "wl_registry" and op == 0:                   # global
+            (name,) = struct.unpack_from("I", p)
+            self.globals.setdefault(LeaseClient.parse_string(p, 4), name)
+        elif kind == "hyprland_lock_notification_v1" and op in (0, 1):
+            self.states.append(op == 0)                           # locked, unlocked
+
+    def fileno(self):
+        return self.sock.fileno()
+
+    def read(self):
+        """The lock states that arrived, oldest first; None once Hyprland is gone."""
+        try:
+            self.feed(self.sock.recv(65536))
+        except ConnectionError:
+            return None
+        states, self.states = self.states, []
+        return states
+
+
+def lock_source():
+    """What says when the session locks, or None.
+
+    Hyprland's notifications first: where the compositor offers them they
+    are right whatever the locker is. Then the ScreenSaver interface.
+    """
+    for kind in (HyprlandLock, ScreenSaverLock):
+        try:
+            return kind()
+        except (OSError, KeyError, LookupError, RuntimeError) as e:
+            log(f"no lock signal from {kind.name}: {e}")
+    return None
+
+
 def lock_watch():
     """The Edge while the session is locked: dark, or the lock screen on a schedule.
 
-    On a lease the Edge is outside KWin, so the lock screen no longer covers
-    it and the dashboard, Quick Action tiles included, would stay usable.
+    On a lease the Edge is outside the compositor, so the lock screen no
+    longer covers it and the dashboard, Quick Action tiles included, would
+    stay usable. When nothing here says when the session locks (see
+    lock_source()), this says so loudly and exits with NO_LOCK_SOURCE rather
+    than look as if it were watching.
 
     With the dashboard's lock screen off (or its backend unreachable), the
     kiosk is stopped on lock: that switches the Edge's output off (see
@@ -475,42 +655,32 @@ def lock_watch():
             stopped_by_us = False
             log("session unlocked: kiosk started" if not locked else "quiet hours over: kiosk started")
 
-    state = subprocess.run(
-        ["gdbus", "call", "--session", "--dest", "org.freedesktop.ScreenSaver",
-         "--object-path", "/ScreenSaver", "--method", "org.freedesktop.ScreenSaver.GetActive"],
-        capture_output=True, text=True).stdout
-    locked = "true" in state
+    source = lock_source()
+    if source is None:
+        log("WARNING: nothing here says when the session locks, so the Edge would stay on, "
+            "and the dashboard usable, while the session is locked. Not watching; see "
+            "'Checking on it' in README.md.")
+        return NO_LOCK_SOURCE
+    locked = source.locked
     apply()
-    # Unbuffered and split here: select() cannot see lines a file object has
-    # already read ahead, so a lock arriving together with another line would
-    # wait for the next one.
-    monitor = subprocess.Popen(
-        ["gdbus", "monitor", "--session", "--dest", "org.freedesktop.ScreenSaver"],
-        stdout=subprocess.PIPE, bufsize=0)
-    log("watching the screen locker")
-    pending = b""
+    log(f"watching the screen locker ({source.name})")
     while True:
         # While locked the schedule is looked at again now and then; unlocked
         # there is nothing to wait for but the next lock.
-        ready, _, _ = select.select([monitor.stdout], [], [], LOCK_RECHECK_SECONDS if locked else None)
+        ready, _, _ = select.select([source], [], [], LOCK_RECHECK_SECONDS if locked else None)
         if not ready:
             apply()
             continue
-        chunk = os.read(monitor.stdout.fileno(), 4096)
-        if not chunk:
+        states = source.read()
+        if states is None:
             break
-        pending += chunk
-        while b"\n" in pending:
-            raw, pending = pending.split(b"\n", 1)
-            line = raw.decode(errors="replace")
-            # "/ScreenSaver: org.freedesktop.ScreenSaver.ActiveChanged (true,)"
-            if "org.freedesktop.ScreenSaver.ActiveChanged" in line:
-                now_locked = "(true" in line
-                if now_locked and not locked:
-                    locked_since = datetime.datetime.now()
-                locked = now_locked
-                apply()
-    return monitor.wait() or 1
+        for now_locked in states:
+            if now_locked and not locked:
+                locked_since = datetime.datetime.now()
+            locked = now_locked
+            apply()
+    log(f"{source.name} went away")
+    return 1
 
 
 # -- screenshot ---------------------------------------------------------------

@@ -270,6 +270,9 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 -I {systemd_quote(target / 'edge_device.py')} lock-watch
 Restart=on-failure
 RestartSec=3
+# Nothing says when the session locks (edge_device.NO_LOCK_SOURCE); restarting
+# would not change that. The unit stays failed, with the reason in its log.
+RestartPreventExitStatus=3
 
 [Install]
 WantedBy=graphical-session.target

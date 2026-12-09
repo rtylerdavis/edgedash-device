@@ -45,7 +45,9 @@ what happened is very welcome.
    touchpad.
 5. **Locking.** The desktop's lock screen cannot cover a leased output, so a
    small watcher stops the kiosk when the session locks (the Edge goes dark)
-   and starts it on unlock.
+   and starts it on unlock. It learns of locks from Hyprland's lock
+   notifications where the compositor offers them, and otherwise from
+   `org.freedesktop.ScreenSaver` (KDE).
 
 ## Requirements
 
@@ -143,6 +145,12 @@ python3 -I ~/.local/share/edge-device/edge_device.py check   # with the kiosk st
 
 Every lock should log `switched <connector> off` in the kiosk log. `could not
 switch <connector> off` means the Edge kept its last frame.
+
+The lock watcher's log names what it follows, such as `watching the screen
+locker (org.freedesktop.ScreenSaver)`. If nothing on the desktop says when
+the session locks, it logs a `WARNING` and stops, and `edge-lock-watch`
+shows as failed: then the Edge stays on, and the dashboard usable, while the
+session is locked. Please open an issue with that log.
 
 Harmless lines in the kiosk log: `Failed to drop master`, `failed to get
 read-only DRM FD`, `Failed to create wlr_drm_lease_manager_v1`, the Xwayland

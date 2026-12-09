@@ -2,7 +2,11 @@
 
 import datetime
 import pathlib
+import select
+import socket
+import struct
 import sys
+import threading
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -53,6 +57,115 @@ class WantsPicture(unittest.TestCase):
         locked = D(2026, 12, 6, 1, 0)
         self.assertTrue(dev.wants_picture(True, locked, D(2026, 12, 6, 1, 29), self.ON))
         self.assertFalse(dev.wants_picture(True, locked, D(2026, 12, 6, 1, 30), self.ON))
+
+
+class ScreenSaverLines(unittest.TestCase):
+    def test_states_from_gdbus_monitor(self):
+        lines = [b"/ScreenSaver: org.freedesktop.ScreenSaver.ActiveChanged (true,)",
+                 b"/ScreenSaver: org.freedesktop.ScreenSaver.SomethingElse ()",
+                 b"/ScreenSaver: org.freedesktop.ScreenSaver.ActiveChanged (false,)"]
+        self.assertEqual(dev.screensaver_states(lines), [True, False])
+        self.assertEqual(dev.screensaver_states([]), [])
+
+
+def message(obj, op, payload=b""):
+    return struct.pack("II", obj, ((8 + len(payload)) << 16) | op) + payload
+
+
+class FakeHyprland(threading.Thread):
+    """Just enough of a compositor: globals, sync, and the lock notifier."""
+
+    def __init__(self, sock, interfaces, locked_at_start=False):
+        super().__init__(daemon=True)
+        self.sock, self.interfaces, self.locked_at_start = sock, interfaces, locked_at_start
+        self.registry = self.notifier = self.notification = None
+
+    def run(self):
+        buf = b""
+        while True:
+            try:
+                data = self.sock.recv(4096)
+            except OSError:
+                return
+            if not data:
+                return
+            buf += data
+            while len(buf) >= 8:
+                obj, word = struct.unpack_from("II", buf)
+                size, op = word >> 16, word & 0xFFFF
+                if len(buf) < size:
+                    break
+                p, buf = buf[8:size], buf[size:]
+                if obj == 1 and op == 1:                          # get_registry
+                    self.registry = struct.unpack_from("I", p)[0]
+                    for name, interface in enumerate(self.interfaces, 1):
+                        self.sock.sendall(message(self.registry, 0, struct.pack("I", name)
+                                                  + dev.LeaseClient.string(interface)
+                                                  + struct.pack("I", 1)))
+                elif obj == 1 and op == 0:                        # sync
+                    self.sock.sendall(message(struct.unpack_from("I", p)[0], 0, b"\0" * 4))
+                elif obj == self.registry and op == 0:            # bind: new_id last
+                    self.notifier = struct.unpack_from("I", p, len(p) - 4)[0]
+                elif obj == self.notifier and op == 1:            # get_lock_notification
+                    self.notification = struct.unpack_from("I", p)[0]
+                    if self.locked_at_start:
+                        self.sock.sendall(message(self.notification, 0))
+
+    def send_event(self, locked):
+        self.sock.sendall(message(self.notification, 0 if locked else 1))
+
+
+class HyprlandLock(unittest.TestCase):
+    def connect(self, interfaces, locked_at_start=False):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+        fake = FakeHyprland(theirs, interfaces, locked_at_start)
+        fake.start()
+        return dev.HyprlandLock(sock=ours), fake
+
+    def read_states(self, lock, count):
+        states = []
+        while len(states) < count:
+            ready, _, _ = select.select([lock], [], [], 5)
+            self.assertTrue(ready, "no event within 5 s")
+            states += lock.read()
+        return states
+
+    def test_locks_and_unlocks(self):
+        lock, fake = self.connect(["wl_compositor", "hyprland_lock_notifier_v1", "wl_shm"])
+        self.addCleanup(lock.sock.close)
+        self.assertFalse(lock.locked)
+        fake.send_event(True)
+        fake.send_event(False)
+        fake.send_event(True)
+        self.assertEqual(self.read_states(lock, 3), [True, False, True])
+
+    def test_already_locked(self):
+        lock, _ = self.connect(["hyprland_lock_notifier_v1"], locked_at_start=True)
+        self.addCleanup(lock.sock.close)
+        self.assertTrue(lock.locked)
+
+    def test_a_compositor_without_it(self):
+        with self.assertRaises(LookupError):
+            self.connect(["wl_compositor", "wp_drm_lease_device_v1"])
+
+    def test_the_compositor_going_away(self):
+        lock, fake = self.connect(["hyprland_lock_notifier_v1"])
+        self.addCleanup(lock.sock.close)
+        # shutdown(), not just close(): the fake's thread is blocked reading
+        # it, and a close alone would not end the connection.
+        fake.sock.shutdown(socket.SHUT_RDWR)
+        ready, _, _ = select.select([lock], [], [], 5)
+        self.assertTrue(ready)
+        self.assertIsNone(lock.read())
+
+
+class NoLockSource(unittest.TestCase):
+    def test_it_says_so_and_stops(self):
+        original = dev.lock_source
+        dev.lock_source = lambda: None
+        self.addCleanup(setattr, dev, "lock_source", original)
+        self.assertEqual(dev.lock_watch(), dev.NO_LOCK_SOURCE)
 
 
 if __name__ == "__main__":

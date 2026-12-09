@@ -80,6 +80,11 @@ class Units(unittest.TestCase):
                       "/home/u/.local/share/edge-device/edge_device.py kiosk -- "
                       "/usr/bin/python3 -m qml_kiosk.main\n", text)
 
+    def test_lock_watcher_is_not_restarted_without_a_lock_signal(self):
+        import edge_device
+        self.assertIn(f"RestartPreventExitStatus={edge_device.NO_LOCK_SOURCE}\n",
+                      setup.lock_unit_text())
+
     def test_paths_with_spaces_are_quoted(self):
         text = setup.lock_unit_text(pathlib.Path("/home/a b/.local/share/edge-device"))
         self.assertIn('ExecStart=/usr/bin/python3 -I "/home/a b/.local/share/edge-device/'

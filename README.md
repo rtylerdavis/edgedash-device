@@ -53,7 +53,7 @@ what happened is very welcome.
 - Edge Dash installed, with its kiosk (`edge-kiosk.service`) running on the
   Edge as an ordinary monitor
 - `sudo dnf install cage gcc`; everything else it uses (grubby, dracut,
-  kscreen-doctor, kwriteconfig6) comes with Fedora KDE
+  kwriteconfig6) comes with Fedora KDE
 - The Edge connected for picture (DisplayPort or USB-C) and for touch (the
   same USB-C cable, or its USB cable)
 

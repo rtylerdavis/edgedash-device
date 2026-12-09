@@ -41,8 +41,8 @@ KIOSK_UNIT = "edge-kiosk.service"
 FILES = ("edge_device.py", "edge_hw.py", "edge_setup.py", "identify.py", "lease_shim.c",
          "root-setup.sh", "71-xeneon-edge-touch.rules", "README.md")
 SUPPORTED = {("fedora", "45")}
-COMMANDS = ("cage", "gcc", "grubby", "dracut", "lsinitrd", "gdbus", "kscreen-doctor",
-            "kwriteconfig6", "kreadconfig6", "sudo", "systemctl")
+COMMANDS = ("cage", "gcc", "grubby", "dracut", "lsinitrd", "gdbus", "kwriteconfig6",
+            "kreadconfig6", "sudo", "systemctl")
 #: GPU drivers it has been tried with; nvidia is refused, others warned about.
 DRIVERS_TRIED = {"amdgpu"}
 DRIVERS_EXPECTED = {"amdgpu", "i915", "xe"}

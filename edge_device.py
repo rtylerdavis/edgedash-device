@@ -43,7 +43,6 @@ import edge_hw  # noqa: E402
 # The Edge's connector (DP-3, HDMI-A-1): set by the installer in the units,
 # otherwise the one the running kernel's EDID override names.
 CONNECTOR = os.environ.get("EDGE_CONNECTOR") or edge_hw.active_override()
-EDGE_SIZES = ((2560, 720), (720, 2560))
 SHIM = os.path.join(HERE, "lease_shim.so")
 KIOSK_UNIT = "edge-kiosk.service"
 # The dashboard's backend, for its lock screen settings.
@@ -51,9 +50,10 @@ DASHBOARD = os.environ.get("EDGE_DASHBOARD_URL", "http://127.0.0.1:8765")
 # While locked, how often the schedule is looked at again.
 LOCK_RECHECK_SECONDS = 30
 
-# While waiting for the Edge, how often to look again at whether it turned up
-# as an ordinary monitor instead (the EDID override missing after a boot).
-DESKTOP_RECHECK_SECONDS = 30
+# How often to look again at whether the Edge is an ordinary monitor (the EDID
+# override not active, after a boot or because it was cleared), while waiting
+# for it and while cage runs on it. It is a read of sysfs, so it is cheap.
+DESKTOP_RECHECK_SECONDS = 5
 
 
 def log(message):
@@ -127,7 +127,7 @@ class LeaseClient:
         fds = array.array("i")
         data, anc, _, _ = self.sock.recvmsg(65536, socket.CMSG_SPACE(28 * fds.itemsize))
         if not data:
-            raise ConnectionError("KWin closed the Wayland connection")
+            raise ConnectionError("the compositor closed the Wayland connection")
         for level, kind, cdata in anc:
             if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
                 fds.frombytes(cdata[: len(cdata) - len(cdata) % fds.itemsize])
@@ -194,7 +194,8 @@ class LeaseClient:
         self.send(req, 1, struct.pack("I", lease))                            # submit
         while self.leases[lease]["fd"] is None:
             if self.leases[lease]["finished"]:
-                raise LeaseRefused(f"KWin refused to lease {self.connectors[conn].get('name')}")
+                raise LeaseRefused(f"the compositor refused to lease "
+                                   f"{self.connectors[conn].get('name')}")
             self.dispatch()
         return lease, self.leases[lease]["fd"]
 
@@ -208,21 +209,19 @@ def card_path(fd):
     return f"/dev/dri/{name}"
 
 
-def edge_is_desktop_output():
-    """True when KWin uses the Edge as an ordinary monitor."""
-    try:
-        out = subprocess.run(["kscreen-doctor", "-j"], capture_output=True,
-                             text=True, timeout=10, check=True).stdout
-        outputs = json.loads(out)["outputs"]
-    except (subprocess.SubprocessError, OSError, ValueError, KeyError):
-        return False
-    for o in outputs:
-        if not (o.get("enabled") and o.get("connected")):
-            continue
-        size = (o.get("size", {}).get("width"), o.get("size", {}).get("height"))
-        if o.get("name") == CONNECTOR or size in EDGE_SIZES:
-            return True
-    return False
+def edge_is_desktop_output(connectors=None):
+    """True when the Edge is plugged in as an ordinary monitor.
+
+    The kernel settles that, not the desktop: without the EDID override the
+    Edge's connector is not marked non-desktop, and then every compositor
+    uses it as a monitor. On the Omarchy test (REPORT-omarchy.md) the kernel's
+    flag and Hyprland's monitor list agreed every time, both ways, also right
+    after a replug. Unplugged, the Edge is neither. Any connector counts, so
+    an Edge moved to another port is found too.
+    """
+    if connectors is None:
+        connectors = edge_hw.connectors()
+    return any(c["connected"] and c["edge"] and not c["nondesktop"] for c in connectors)
 
 
 DRM_IOCTL_MODE_GETRESOURCES = 0xC04064A0
@@ -291,21 +290,36 @@ def run_on_lease(client, conn, cmd):
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
+    def stop_cage():
+        child.terminate()
+        child.wait(timeout=10)
+
     pidfd = os.pidfd_open(child.pid)
     while True:
-        readable, _, _ = select.select([client.sock, pidfd], [], [])
+        readable, _, _ = select.select([client.sock, pidfd], [], [], DESKTOP_RECHECK_SECONDS)
         if pidfd in readable:
             code = child.wait()
             log(f"cage exited with {code}")
             blank(fd)
             return code
-        client.dispatch(0)
+        if client.sock in readable:
+            client.dispatch(0)
+        # Both of these exit non-zero, so systemd starts us again; the new run
+        # waits for the Edge, or runs the kiosk the old way.
         if client.leases[lease]["finished"]:
-            # The Edge was unplugged or switched off. Exit non-zero so systemd
-            # starts us again, and the new run waits for it to come back.
-            log("KWin revoked the lease; stopping cage")
-            child.terminate()
-            child.wait(timeout=10)
+            # KWin revokes the lease when the Edge is unplugged or switched
+            # off. Hyprland keeps it, and cage follows the replug itself.
+            log("the compositor revoked the lease; stopping cage")
+            stop_cage()
+            return 1
+        if edge_is_desktop_output():
+            # The override is gone (cleared, then a replug) and the desktop
+            # drives the Edge as a monitor while cage still holds the lease:
+            # on Hyprland the two then fight over it, a frame each. No
+            # blank(): the output is the desktop's now.
+            log("the Edge is an ordinary monitor now (EDID override not active); "
+                "stopping cage")
+            stop_cage()
             return 1
 
 
@@ -314,23 +328,24 @@ def kiosk(cmd):
         log("no connector set (EDGE_CONNECTOR, or an active EDID override); "
             "running the kiosk the old way")
         os.execvp(cmd[0], cmd)
-    client = LeaseClient()
+    client = None
     waiting_logged = False
-    next_desktop_check = 0.0
     while True:
+        # Before every look at what is offered for leasing, so the kiosk never
+        # takes a lease on an Edge the desktop already uses as a monitor.
+        if edge_is_desktop_output():
+            log("the Edge is an ordinary monitor (EDID override not active); "
+                "running the kiosk the old way")
+            if client is not None:
+                client.close()
+            os.execvp(cmd[0], cmd)
+        if client is None:
+            client = LeaseClient()
         conn = client.find(CONNECTOR)
         if conn is not None:
             return run_on_lease(client, conn, cmd)
-        now = time.monotonic()
-        if now >= next_desktop_check:
-            next_desktop_check = now + DESKTOP_RECHECK_SECONDS
-            if edge_is_desktop_output():
-                log("the Edge is an ordinary monitor (EDID override not active); "
-                    "running the kiosk the old way")
-                client.close()
-                os.execvp(cmd[0], cmd)
         if not waiting_logged:
-            log(f"waiting for KWin to offer {CONNECTOR} for leasing")
+            log(f"waiting for the compositor to offer {CONNECTOR} for leasing")
             waiting_logged = True
         client.dispatch(DESKTOP_RECHECK_SECONDS)
 

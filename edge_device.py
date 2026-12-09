@@ -261,7 +261,9 @@ def blank(fd):
 def run_on_lease(client, conn, cmd):
     lease, fd = client.lease(conn)
     path = card_path(fd)
-    log(f"leased {CONNECTOR} ({client.connectors[conn].get('description')}) through {path}")
+    # Not the connector's description: Hyprland puts the monitor's serial
+    # number in it, and this log is what people paste into issues.
+    log(f"leased {CONNECTOR} through {path}")
 
     hidden = {
         "EDGE_LEASE_FD": str(fd),

@@ -107,6 +107,35 @@ class Ordinary(unittest.TestCase):
         self.assertEqual(len(checks), 3)
 
 
+class RefusedLease(unittest.TestCase):
+    def test_a_refused_lease_is_asked_for_again(self):
+        # GNOME just after a replug: it offers the Edge, then refuses the lease.
+        tries = []
+
+        class Client:
+            def find(self, name, gpu=None):
+                return 7
+
+            def close(self):
+                tries.append("closed")
+
+        def run_on_lease(client, conn, cmd):
+            tries.append(conn)
+            if len(tries) == 1:
+                raise dev.LeaseRefused("the compositor refused to lease DP-2")
+            return 0
+
+        for name, value in (("CONNECTOR", "DP-2"), ("LeaseClient", Client),
+                            ("run_on_lease", run_on_lease), ("LEASE_RETRY_SECONDS", 0),
+                            ("edge_is_desktop_output", lambda: False),
+                            ("edge_card", lambda c: None), ("gpu_of_card", lambda c: None),
+                            ("log", lambda m: None)):
+            self.addCleanup(setattr, dev, name, getattr(dev, name))
+            setattr(dev, name, value)
+        self.assertEqual(dev.kiosk(["true"]), 0)
+        self.assertEqual(tries, [7, "closed", 7])
+
+
 class WhichGpu(unittest.TestCase):
     def offers(self, *offers):
         """A LeaseClient with these (name, gpu) offers, without a compositor."""

@@ -101,6 +101,10 @@ CAGE_STOP_SECONDS = 10
 # How long the Edge may read as switched off under cage before the kiosk starts
 # again on a new lease (see edge_switched_off()).
 SWITCHED_OFF_SECONDS = 10
+# How long to wait before asking again when the compositor offers the Edge and
+# then refuses to lease it: GNOME just after a replug, while it still sets the
+# output up.
+LEASE_RETRY_SECONDS = 2
 
 
 def log(message):
@@ -562,7 +566,17 @@ def kiosk(cmd):
             client = LeaseClient()
         conn = client.find(CONNECTOR, gpu_of_card(edge_card(CONNECTOR)))
         if conn is not None:
-            return run_on_lease(client, conn, cmd)
+            try:
+                return run_on_lease(client, conn, cmd)
+            except LeaseRefused as e:
+                now = f"{e}; asking again"
+                if now != waiting:
+                    log(now)
+                    waiting = now
+                client.close()
+                client = None
+                time.sleep(LEASE_RETRY_SECONDS)
+                continue
         if METHOD == "mutter" and (
                 reapplied is None or time.monotonic() - reapplied >= REAPPLY_SECONDS) and (
                 edge_is_device()):

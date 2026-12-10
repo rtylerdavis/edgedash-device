@@ -19,11 +19,19 @@ Installed and in use on one setup: **Fedora 45, KDE Plasma 6 on Wayland, AMD
 graphics (amdgpu)**, with the Edge on a USB-C (USB4) port that carries both
 picture and touch, cage 0.3.1 and wlroots 0.20.2.
 
-Device mode itself has also been tried by hand, without the installer, on
-**Omarchy 4.6 (Arch) with Hyprland 0.57 and Intel graphics (xe)**: the
-override, the lease, cage, touch, screenshots, unplugging and suspend work
-there. Locking and the fallback to an ordinary monitor needed fixes, which
-are in but not yet tried there. See [REPORT-omarchy.md](REPORT-omarchy.md).
+Device mode itself has also been tried by hand, without the installer, on:
+
+- **Omarchy 4.6 (Arch) with Hyprland 0.57 and Intel graphics (xe)**: the
+  override, the lease, cage, touch, locking, screenshots, unplugging,
+  suspend and the fallback to an ordinary monitor work there, the last two
+  after fixes. See [REPORT-omarchy.md](REPORT-omarchy.md).
+- **Ubuntu 26.04 with GNOME 50 and Intel graphics (i915)**, on a laptop
+  whose NVIDIA GPU drives no outputs: the same works there after fixes,
+  except suspend. After any suspend GNOME stops offering the Edge for
+  leasing until it is replugged, a GNOME bug. GNOME's own for-lease setting
+  also works there in place of the EDID override, with no root and no boot
+  changes, and re-applying it after a suspend brings the Edge back; that is
+  the planned way for GNOME. See [REPORT-ubuntu-nvidia.md](REPORT-ubuntu-nvidia.md).
 
 Other distributions, desktops and GPUs have not been tried. The installer
 stops on other distributions and desktops unless you pass `--unsupported`,

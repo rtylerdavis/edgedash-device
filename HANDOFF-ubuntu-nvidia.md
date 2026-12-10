@@ -134,7 +134,7 @@ gnome-shell --version; dpkg-query -W 'libmutter-*' 2>/dev/null
 echo "$XDG_CURRENT_DESKTOP $XDG_SESSION_TYPE $WAYLAND_DISPLAY $XDG_SESSION_ID"
 lspci -k | grep -EA3 'VGA|3D|Display'
 ls /sys/class/drm/
-for c in /sys/class/drm/card*-*; do echo "$c $(cat $c/status) $(basename $(readlink -f ${c%-*}/device/driver 2>/dev/null))"; done
+for c in /sys/class/drm/card*-*; do echo "$c $(cat $c/status) $(basename $(readlink -f ${c%%-*}/device/driver 2>/dev/null))"; done
 nvidia-smi; cat /proc/driver/nvidia/version
 modinfo -F license nvidia                     # "Dual MIT/GPL" means the open kernel modules
 cat /sys/module/nvidia_drm/parameters/modeset /sys/module/nvidia_drm/parameters/fbdev 2>/dev/null

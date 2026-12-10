@@ -577,9 +577,13 @@ def kiosk(cmd):
                 log(f"could not apply GNOME's display settings again: {e}")
             reapplied = time.monotonic()
         if client.find(CONNECTOR) is not None:
-            # GNOME after a resume (REPORT-ubuntu-nvidia.md).
+            # GNOME after a resume (REPORT-ubuntu-nvidia.md). With GNOME's
+            # for-lease setting, applying it again above brings the right
+            # offer, usually within the second.
             now = (f"the compositor offers {CONNECTOR} only from another GPU, where it "
-                   "cannot be leased; replugging the Edge brings the right offer back")
+                   "cannot be leased; " + (
+                       "waiting for its offer from the Edge's GPU" if METHOD == "mutter"
+                       else "replugging the Edge brings the right offer back"))
         else:
             now = f"waiting for the compositor to offer {CONNECTOR} for leasing"
         if now != waiting:

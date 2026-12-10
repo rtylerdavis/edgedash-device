@@ -847,7 +847,7 @@ def lock_watch():
     def systemctl(*args):
         return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
 
-    stopped_by_us = False
+    stopped_by_us = None        # why, while the kiosk is stopped by us
     locked = False
     asleep = False
     locked_since = datetime.datetime.now()
@@ -857,18 +857,23 @@ def lock_watch():
         now = datetime.datetime.now()
         settings = lock_settings() if locked else None
         on = not asleep and wants_picture(locked, locked_since, now, settings)
+        if not on and stopped_by_us == "suspending" and not asleep:
+            # Awake again but still to stay off: the lock is the reason now.
+            stopped_by_us = ("quiet hours" if (settings or {}).get("enabled")
+                             else "screen locked or blanked")
         if not on and not stopped_by_us:
             if systemctl("is-active", "--quiet", KIOSK_UNIT).returncode == 0:
                 systemctl("stop", KIOSK_UNIT)
-                stopped_by_us = True
                 # GNOME's screensaver goes active on an idle blank too.
-                log("suspending: kiosk stopped" if asleep
-                    else "quiet hours: kiosk stopped" if (settings or {}).get("enabled")
-                    else "screen locked or blanked: kiosk stopped")
+                stopped_by_us = ("suspending" if asleep
+                                 else "quiet hours" if (settings or {}).get("enabled")
+                                 else "screen locked or blanked")
+                log(f"{stopped_by_us}: kiosk stopped")
         elif on and stopped_by_us:
             systemctl("start", "--no-block", KIOSK_UNIT)
-            stopped_by_us = False
-            log("quiet hours over: kiosk started" if locked else "unlocked: kiosk started")
+            log({"suspending": "resumed", "quiet hours": "quiet hours over"}.get(
+                stopped_by_us, "unlocked") + ": kiosk started")
+            stopped_by_us = None
 
     source = lock_source()
     if source is None:

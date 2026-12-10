@@ -197,7 +197,11 @@ back when they end.
 ## Caveats
 
 - If the Edge ever turns up as an ordinary monitor (override missing, an
-  older kernel picked at boot), the kiosk runs the old way, as a window.
+  older kernel picked at boot), the kiosk runs the old way, as a window,
+  and goes back onto the lease by itself once the override is active again
+  (after a replug, or the next boot). Touch on the Edge as an ordinary
+  monitor follows KDE's own touchscreen setting (System Settings,
+  Touchscreen), which may point it at another screen.
 - KDE no longer controls the Edge's brightness.
 - Turning the screens off without locking (idle power-off) leaves the Edge
   on.

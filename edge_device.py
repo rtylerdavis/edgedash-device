@@ -57,7 +57,16 @@ NO_LOCK_SOURCE = 3
 # override not active, after a boot or because it was cleared), while waiting
 # for it and while cage runs on it. It is a read of sysfs, so it is cheap.
 DESKTOP_RECHECK_SECONDS = 5
-# How long cage gets to stop after SIGTERM before it is killed.
+# Run the old way, the kiosk is stopped for the lease this soon after the
+# override is active again; again a read of sysfs.
+DEVICE_RECHECK_SECONDS = 2
+# How long the desktop gets to set the Edge up as a monitor before the kiosk
+# runs the old way on it: KDE takes it, then applies its saved layout, which
+# takes the output away for a moment, and a window placed in between showed
+# on the main screen for that moment.
+FALLBACK_SETTLE_SECONDS = 4
+# How long cage, or the kiosk run the old way, gets to stop after SIGTERM
+# before it is killed.
 CAGE_STOP_SECONDS = 10
 # How long the Edge may read as switched off under cage before the kiosk starts
 # again on a new lease (see edge_switched_off()).
@@ -336,6 +345,44 @@ def stop_child(child, what):
         child.wait()
 
 
+def edge_is_device(connectors=None):
+    """Whether an Edge is plugged in with the EDID override active."""
+    if connectors is None:
+        connectors = edge_hw.connectors()
+    return any(c["connected"] and c["edge"] and c["nondesktop"] for c in connectors)
+
+
+def run_ordinary(cmd):
+    """The kiosk the old way, as a window, until the Edge is a device again.
+
+    The launcher stays in charge rather than exec the kiosk: once the
+    override is active again (set again, then a replug) it stops the kiosk
+    and returns None, for kiosk() to lease the Edge. If the kiosk exits
+    first, its exit code.
+    """
+    child = subprocess.Popen(cmd)
+
+    def stop(signum, _frame):
+        stop_child(child, "the kiosk")
+        sys.exit(0 if signum == signal.SIGTERM else 128 + signum)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    pidfd = os.pidfd_open(child.pid)
+    while True:
+        readable, _, _ = select.select([pidfd], [], [], DEVICE_RECHECK_SECONDS)
+        if readable:
+            return child.wait()
+        if edge_is_device():
+            log("the Edge is a device again (EDID override active); "
+                "stopping the kiosk, to run it on the lease")
+            stop_child(child, "the kiosk")
+            os.close(pidfd)
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            return None
+
+
 def run_on_lease(client, conn, cmd):
     lease, fd = client.lease(conn)
     path = card_path(fd)
@@ -430,11 +477,19 @@ def kiosk(cmd):
         # Before every look at what is offered for leasing, so the kiosk never
         # takes a lease on an Edge the desktop already uses as a monitor.
         if edge_is_desktop_output():
-            log("the Edge is an ordinary monitor (EDID override not active); "
-                "running the kiosk the old way")
             if client is not None:
                 client.close()
-            os.execvp(cmd[0], cmd)
+                client = None
+            time.sleep(FALLBACK_SETTLE_SECONDS)
+            if not edge_is_desktop_output():
+                continue
+            log("the Edge is an ordinary monitor (EDID override not active); "
+                "running the kiosk the old way")
+            code = run_ordinary(cmd)
+            if code is not None:
+                return code
+            waiting = None
+            continue
         if client is None:
             client = LeaseClient()
         conn = client.find(CONNECTOR, gpu_of_card(edge_card(CONNECTOR)))

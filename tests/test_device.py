@@ -1,7 +1,9 @@
 """The launcher's decisions about the Edge, without touching the system."""
 
 import pathlib
+import signal
 import sys
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -55,6 +57,43 @@ class SwitchedOff(unittest.TestCase):
         self.assertFalse(dev.edge_switched_off(
             "DP-2", [conn("eDP-1", dpms="Off"), conn("DP-2", edge=True, nondesktop=True)]))
         self.assertFalse(dev.edge_switched_off("DP-2", [conn("DP-21", dpms="Off")]))
+
+
+class Device(unittest.TestCase):
+    def test_the_edge_with_the_override_is(self):
+        self.assertTrue(dev.edge_is_device(
+            [conn("eDP-1"), conn("DP-1", edge=True, nondesktop=True)]))
+
+    def test_an_ordinary_or_unplugged_edge_is_not(self):
+        self.assertFalse(dev.edge_is_device([conn("DP-1", edge=True)]))
+        self.assertFalse(dev.edge_is_device([conn("DP-1", connected=False, edge=True,
+                                                  nondesktop=True)]))
+        self.assertFalse(dev.edge_is_device([conn("HDMI-A-1", nondesktop=True)]))   # a headset
+
+
+class Ordinary(unittest.TestCase):
+    """run_ordinary() with real child processes and a fake Edge."""
+
+    def setUp(self):
+        for name, value in (("DEVICE_RECHECK_SECONDS", 0.05), ("log", lambda _m: None)):
+            self.addCleanup(setattr, dev, name, getattr(dev, name))
+            setattr(dev, name, value)
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+
+    def test_the_kiosk_exiting_is_passed_on(self):
+        self.addCleanup(setattr, dev, "edge_is_device", dev.edge_is_device)
+        dev.edge_is_device = lambda connectors=None: False
+        self.assertEqual(dev.run_ordinary(["sh", "-c", "exit 3"]), 3)
+
+    def test_back_to_the_lease_once_the_edge_is_a_device(self):
+        checks = []
+        self.addCleanup(setattr, dev, "edge_is_device", dev.edge_is_device)
+        dev.edge_is_device = lambda connectors=None: checks.append(1) or len(checks) > 2
+        started = time.monotonic()
+        self.assertIsNone(dev.run_ordinary(["sleep", "30"]))
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(len(checks), 3)
 
 
 class WhichGpu(unittest.TestCase):

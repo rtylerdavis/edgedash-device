@@ -441,7 +441,7 @@ def wants_picture(locked, locked_since, now, settings):
     return now < max(locked_since, began) + off_after
 
 
-def screensaver_states(lines):
+def screensaver_states(lines, interface="org.freedesktop.ScreenSaver"):
     """The lock states in lines from gdbus monitor, oldest first.
 
     "/ScreenSaver: org.freedesktop.ScreenSaver.ActiveChanged (true,)"
@@ -449,7 +449,7 @@ def screensaver_states(lines):
     states = []
     for raw in lines:
         line = raw.decode(errors="replace") if isinstance(raw, bytes) else raw
-        if "org.freedesktop.ScreenSaver.ActiveChanged" in line:
+        if f"{interface}.ActiveChanged " in line:
             states.append("(true" in line)
     return states
 
@@ -463,6 +463,7 @@ class ScreenSaverLock:
     """
 
     name = "org.freedesktop.ScreenSaver"
+    path = "/ScreenSaver"
 
     def __init__(self):
         # Unbuffered and split in read(): select() cannot see lines a file
@@ -474,8 +475,8 @@ class ScreenSaverLock:
             stdout=subprocess.PIPE, bufsize=0)
         self.pending = b""
         result = subprocess.run(
-            ["gdbus", "call", "--session", "--dest", self.name, "--object-path", "/ScreenSaver",
-             "--method", "org.freedesktop.ScreenSaver.GetActive"],
+            ["gdbus", "call", "--session", "--dest", self.name, "--object-path", self.path,
+             "--method", f"{self.name}.GetActive"],
             capture_output=True, text=True)
         answer = result.stdout.strip()
         if result.returncode != 0 or answer not in ("(true,)", "(false,)"):
@@ -493,7 +494,23 @@ class ScreenSaverLock:
         if not chunk:
             return None
         *lines, self.pending = (self.pending + chunk).split(b"\n")
-        return screensaver_states(lines)
+        return screensaver_states(lines, self.name)
+
+
+class GnomeScreenSaverLock(ScreenSaverLock):
+    """Locks from org.gnome.ScreenSaver, GNOME Shell's own interface.
+
+    GNOME answers GetActive on org.freedesktop.ScreenSaver with NotSupported,
+    and says nothing there; this one has the same GetActive and
+    ActiveChanged. It goes active on lock and on an idle blank without a lock
+    alike, about half a second before GNOME switches every screen off, the
+    Edge included; stopping the kiosk then and starting it on a new lease
+    when it goes inactive is what brings the Edge back
+    (REPORT-ubuntu-nvidia.md).
+    """
+
+    name = "org.gnome.ScreenSaver"
+    path = "/org/gnome/ScreenSaver"
 
 
 class HyprlandLock:
@@ -605,9 +622,10 @@ def lock_source():
     """What says when the session locks, or None.
 
     Hyprland's notifications first: where the compositor offers them they
-    are right whatever the locker is. Then the ScreenSaver interface.
+    are right whatever the locker is. Then the ScreenSaver interface, the
+    freedesktop one (KDE) and GNOME's.
     """
-    for kind in (HyprlandLock, ScreenSaverLock):
+    for kind in (HyprlandLock, ScreenSaverLock, GnomeScreenSaverLock):
         try:
             return kind()
         except (OSError, KeyError, LookupError, RuntimeError) as e:

@@ -67,6 +67,15 @@ class ScreenSaverLines(unittest.TestCase):
         self.assertEqual(dev.screensaver_states(lines), [True, False])
         self.assertEqual(dev.screensaver_states([]), [])
 
+    def test_gnome_has_its_own(self):
+        lines = [b"/org/gnome/ScreenSaver: org.gnome.ScreenSaver.ActiveChanged (true,)",
+                 b"/org/gnome/ScreenSaver: org.gnome.ScreenSaver.WakeUpScreen ()",
+                 b"/org/gnome/ScreenSaver: org.gnome.ScreenSaver.ActiveChanged (false,)"]
+        self.assertEqual(dev.screensaver_states(lines, dev.GnomeScreenSaverLock.name),
+                         [True, False])
+        # Each source reads only its own interface.
+        self.assertEqual(dev.screensaver_states(lines), [])
+
 
 def message(obj, op, payload=b""):
     return struct.pack("II", obj, ((8 + len(payload)) << 16) | op) + payload

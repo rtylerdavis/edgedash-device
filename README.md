@@ -55,7 +55,7 @@ try one, an issue with what happened is very welcome.
    small watcher stops the kiosk when the session locks (the Edge goes dark)
    and starts it on unlock. It learns of locks from Hyprland's lock
    notifications where the compositor offers them, and otherwise from
-   `org.freedesktop.ScreenSaver` (KDE).
+   `org.freedesktop.ScreenSaver` (KDE) or `org.gnome.ScreenSaver` (GNOME).
 
 ## Requirements
 

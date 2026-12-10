@@ -537,7 +537,7 @@ def install(dry_run, unsupported):
     plan = [
         f"copy the files to {TARGET} and build lease_shim.so there",
         f"write {DROPIN}, so {KIOSK_UNIT} runs on the Edge (connector {connector})",
-        f"write and enable {LOCK_UNIT}",
+        f"write and enable {LOCK_UNIT}" + (", and start it" if gnome else ""),
     ]
     if gnome:
         plan += ["with sudo: root-setup.sh touch-install (the touch udev rule)"]

@@ -60,6 +60,20 @@ COMMANDS = {"kde": ("cage", "gcc", "gdbus", "kwriteconfig6", "kreadconfig6", "su
 BOOT_COMMANDS = {"fedora": ("grubby", "dracut", "lsinitrd"),
                  "limine": ("limine-update", "mkinitcpio", "lsinitcpio")}
 BOOT_NAMES = {"fedora": "grubby and dracut", "limine": "Limine and mkinitcpio"}
+#: The packages that provide what device mode itself needs, by package
+#: manager. "gi" is PyGObject, which GNOME's path imports. Desktop and boot
+#: tools (KDE's, GNOME's, grubby, Limine) are the system's, not installed here.
+PACKAGES = {
+    "dnf": {"cage": "cage", "gcc": "gcc", "gdbus": "glib2", "gi": "python3-gobject"},
+    "apt": {"cage": "cage", "gcc": "build-essential", "gdbus": "libglib2.0-bin",
+            "gi": "python3-gi"},
+    "pacman": {"cage": "cage", "gcc": "gcc", "gdbus": "glib2", "gi": "python-gobject"},
+}
+INSTALL_COMMANDS = {
+    "dnf": ["sudo", "dnf", "install", "-y"],
+    "apt": ["sudo", "apt-get", "install", "-y"],
+    "pacman": ["sudo", "pacman", "-S", "--needed", "--noconfirm"],
+}
 #: GNOME's for-lease setting came with GNOME 48.
 GNOME_MIN = 48
 MONITORS_XML = CONFIG / "monitors.xml"
@@ -149,10 +163,55 @@ def gnome_version(text):
     return None
 
 
+def package_manager(which=shutil.which):
+    """"dnf", "apt" or "pacman", whichever this system has, or None."""
+    for name, command in (("dnf", "dnf"), ("apt", "apt-get"), ("pacman", "pacman")):
+        if which(command):
+            return name
+    return None
+
+
+def packages_for(missing, manager):
+    """The packages that provide the missing items, and the items no package
+    here provides."""
+    known = PACKAGES.get(manager, {})
+    packages = []
+    for item in missing:
+        if item in known and known[item] not in packages:
+            packages.append(known[item])
+    return packages, [item for item in missing if item not in known]
+
+
+def install_command(manager, packages):
+    return INSTALL_COMMANDS[manager] + packages
+
+
+def offer_packages(packages, manager, dry_run):
+    """Install the packages device mode needs, once the user agrees."""
+    command = install_command(manager, packages)
+    say(f"Device mode needs packages that are not installed: {', '.join(packages)}.")
+    if dry_run:
+        say(f"install would offer to run: {' '.join(command)}")
+        return
+    say(f"  {' '.join(command)}")
+    try:
+        answer = input("Install them now? [y/N] ").strip().lower()
+    except EOFError:
+        answer = ""
+    if answer not in ("y", "yes"):
+        raise SetupError(f"Install them yourself with: {' '.join(command)}\n"
+                         "then run this again.")
+    try:
+        run(command)
+    except subprocess.CalledProcessError as e:
+        hint = " Running sudo apt update first may help." if manager == "apt" else ""
+        raise SetupError(f"Installing the packages failed (exit {e.returncode}).{hint}") from e
+
+
 def preflight(unsupported):
     """Problems that stop the install, warnings that do not, the desktop
-    ("kde", "gnome", "hyprland", or None with --unsupported) and the boot
-    side ("fedora", "limine", or None on GNOME)."""
+    ("kde", "gnome", "hyprland", or None with --unsupported), the boot side
+    ("fedora", "limine", or None on GNOME), and the packages to offer."""
     errors, warnings = [], []
     if os.geteuid() == 0:
         errors.append("Run this as yourself, not with sudo; it asks for sudo when it needs it.")
@@ -172,20 +231,22 @@ def preflight(unsupported):
     if kind is not None and (kind, boot) not in TRIED and not (kind != "gnome" and boot is None):
         warnings.append(f"{DESKTOPS[kind]} with {BOOT_NAMES[boot]} has not been tried yet; "
                         "an issue with how it went is welcome.")
-    if missing:
-        errors.append(f"Missing commands: {', '.join(missing)}.")
     if kind == "gnome" and "gnome-shell" not in missing:
         version = gnome_version(run(["gnome-shell", "--version"], check=False,
                                     capture_output=True).stdout)
         if version is None or version < GNOME_MIN:
             errors.append(f"GNOME {GNOME_MIN} or later is needed for its for-lease setting.")
-        if run(["/usr/bin/python3", "-c", "import gi"], check=False,
-               capture_output=True).returncode != 0:
-            errors.append("PyGObject is missing "
-                          "(python3-gi on Ubuntu, python3-gobject on Fedora).")
+    if kind == "gnome" and run(["/usr/bin/python3", "-c", "import gi"], check=False,
+                               capture_output=True).returncode != 0:
+        missing.append("gi")
+    manager = package_manager()
+    packages, others = packages_for(missing, manager)
+    if others:
+        names = ["PyGObject" if item == "gi" else item for item in others]
+        errors.append(f"Missing commands: {', '.join(names)}.")
     if kiosk_unit_file() is None:
         errors.append(f"Edge Dash's {KIOSK_UNIT} was not found; install Edge Dash first.")
-    return errors, warnings, kind, boot
+    return errors, warnings, kind, boot, (packages, manager)
 
 
 def find_edge(connectors, active):
@@ -410,17 +471,29 @@ def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
 
 
 def install(dry_run, unsupported):
-    errors, warnings, kind, boot = preflight(unsupported)
+    errors, warnings, kind, boot, (packages, manager) = preflight(unsupported)
     for warning in warnings:
         say(f"warning: {warning}")
     if errors:
         raise SetupError("\n".join(errors))
+    if packages:
+        offer_packages(packages, manager, dry_run)
+        if not dry_run:
+            errors, _, kind, boot, (packages, manager) = preflight(unsupported)
+            if errors or packages:
+                raise SetupError("\n".join(errors) or "The packages are still missing: "
+                                 + ", ".join(packages))
     gnome = kind == "gnome"
 
     edge, already = find_edge(edge_hw.connectors(), edge_hw.active_override())
     connector, driver = edge["name"], edge["driver"]
     if gnome:
-        already = gnome_for_lease(connector)
+        try:
+            already = gnome_for_lease(connector)
+        except SetupError:
+            if not dry_run:
+                raise
+            already = False         # PyGObject still to be installed
     if driver == "nvidia" and not unsupported:
         raise SetupError("The Edge hangs off an NVIDIA GPU; leasing from NVIDIA's driver "
                          "has not been tried.")

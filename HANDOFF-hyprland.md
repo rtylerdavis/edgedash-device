@@ -29,7 +29,9 @@ As before:
   - no `drm.edid_firmware` in `/proc/cmdline`.
   If any of the files is there, tell the desktop session before going on.
 - The Edge is an ordinary monitor with the stock dashboard on it.
-- `sudo pacman -S --needed cage base-devel`.
+- Don't install packages by hand: the installer offers to install what is
+  missing (cage, gcc) with pacman and asks first. Note whether it offered
+  anything, and whether that worked.
 
 ## 1. Install
 

@@ -23,7 +23,9 @@ As before:
   - an empty `/sys/module/drm/parameters/edid_firmware`;
   - no for-lease entry in `~/.config/monitors.xml`.
 - The Edge is an ordinary monitor with the stock dashboard on it.
-- `sudo apt install cage build-essential python3-gi` (likely already there).
+- Don't install packages by hand: the installer offers to install what is
+  missing (cage, a compiler, PyGObject) with apt and asks first. Note whether
+  it offered anything, and whether that worked.
 
 ## 1. Install
 

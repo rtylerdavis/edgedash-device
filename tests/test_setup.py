@@ -116,6 +116,36 @@ class BootSide(unittest.TestCase):
         self.assertIsNone(setup.boot_side(self.which()))
 
 
+class Packages(unittest.TestCase):
+    def which(self, *present):
+        return lambda name: f"/usr/bin/{name}" if name in present else None
+
+    def test_package_manager(self):
+        self.assertEqual(setup.package_manager(self.which("dnf", "rpm")), "dnf")
+        self.assertEqual(setup.package_manager(self.which("apt-get")), "apt")
+        self.assertEqual(setup.package_manager(self.which("pacman")), "pacman")
+        self.assertIsNone(setup.package_manager(self.which("zypper")))
+
+    def test_what_each_provides(self):
+        self.assertEqual(setup.packages_for(["cage", "gcc"], "apt"),
+                         (["cage", "build-essential"], []))
+        self.assertEqual(setup.packages_for(["gcc", "gi"], "pacman"),
+                         (["gcc", "python-gobject"], []))
+        self.assertEqual(setup.packages_for(["gi"], "dnf"), (["python3-gobject"], []))
+
+    def test_desktop_and_boot_tools_are_not_installed_here(self):
+        self.assertEqual(setup.packages_for(["cage", "grubby", "gnome-shell"], "dnf"),
+                         (["cage"], ["grubby", "gnome-shell"]))
+        # No known package manager: everything is left to the user.
+        self.assertEqual(setup.packages_for(["cage"], None), ([], ["cage"]))
+
+    def test_the_command(self):
+        self.assertEqual(setup.install_command("pacman", ["cage", "gcc"]),
+                         ["sudo", "pacman", "-S", "--needed", "--noconfirm", "cage", "gcc"])
+        self.assertEqual(setup.install_command("apt", ["cage"])[:3],
+                         ["sudo", "apt-get", "install"])
+
+
 class Identify(unittest.TestCase):
     def test_a_missing_screen_is_reported(self):
         try:

@@ -88,12 +88,11 @@ override without one of the two boot setups.
   Wayland session
 - Edge Dash installed, with its kiosk (`edge-kiosk.service`) running on the
   Edge as an ordinary monitor
-- On KDE: `sudo dnf install cage gcc`; everything else it uses (grubby,
-  dracut, kwriteconfig6) comes with Fedora KDE
-- On Omarchy: `sudo pacman -S cage base-devel`; limine-update, mkinitcpio
-  and lsinitcpio come with Omarchy
-- On GNOME: cage, gcc and PyGObject, for example
-  `sudo apt install cage build-essential python3-gi` on Ubuntu
+- cage and a C compiler, and on GNOME PyGObject. The installer offers to
+  install whichever are missing with dnf, apt or pacman, showing the command
+  and asking first. Everything else it uses comes with the system: grubby
+  and dracut with Fedora, limine-update and mkinitcpio with Omarchy,
+  kwriteconfig6 with KDE
 - The Edge connected for picture (DisplayPort or USB-C) and for touch (the
   same USB-C cable, or its USB cable). A USB-C cable has to carry video: the
   one that comes with the Edge does, but many others carry only USB 2.0,
@@ -110,8 +109,8 @@ cd edgedash-device
 
 The installer:
 
-1. checks the system, and finds the Edge among the connected displays by its
-   EDID;
+1. checks the system, offers to install the packages it needs that are
+   missing, and finds the Edge among the connected displays by its EDID;
 2. **shows a three-digit code full screen on the display it found**, and asks
    you to type that code. If the code shows up on another screen, or on none,
    press Enter to cancel: nothing has changed at that point. It also checks

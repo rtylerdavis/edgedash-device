@@ -46,6 +46,11 @@ works or not, with the log line:
 - **Logout:** log out with `edge-dashboard.service` running (no need to stop
   it any more), then in again. Apps should open at once. The journal should
   show no `TransactionIsDestructive` and no portal timeouts.
+- **Staying on the Edge across suspends:** with the Edge as an ordinary monitor
+  (before device mode is installed, or after the uninstall), suspend and wake
+  the laptop two or three times. The kiosk must stay full screen on the Edge.
+  If GNOME moves it, the kiosk log says `the desktop moved the window to ...;
+  placing it on ... again` and it goes back.
 
 ## 0. Start clean
 

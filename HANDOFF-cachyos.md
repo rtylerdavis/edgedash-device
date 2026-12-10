@@ -81,6 +81,11 @@ user's OK and run it again. Then check, and report each as works or not:
   the focus.
 - **On GNOME:** log out and in with `edge-dashboard.service` running. Apps
   should open at once, with no portal timeouts in the journal.
+- **Staying on the Edge across suspends:** with the Edge as an ordinary monitor
+  (before device mode is installed, or after the uninstall), suspend and wake
+  the laptop two or three times (on GNOME). The kiosk must stay full screen on the Edge.
+  If GNOME moves it, the kiosk log says `the desktop moved the window to ...;
+  placing it on ... again` and it goes back.
 
 ## 2. Install device mode
 

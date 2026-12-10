@@ -1,10 +1,12 @@
 """When the lock watcher keeps the Edge on."""
 
 import datetime
+import os
 import pathlib
 import select
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import unittest
@@ -167,6 +169,91 @@ class HyprlandLock(unittest.TestCase):
         ready, _, _ = select.select([lock], [], [], 5)
         self.assertTrue(ready)
         self.assertIsNone(lock.read())
+
+
+class SleepLines(unittest.TestCase):
+    def test_states_from_gdbus_monitor(self):
+        lines = [b"/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)",
+                 b"/org/freedesktop/login1: org.freedesktop.login1.Manager.SessionNew "
+                 b"('3', objectpath '/org/freedesktop/login1/session/_33')",
+                 b"/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (false,)"]
+        self.assertEqual(dev.sleep_states(lines), [True, False])
+        self.assertEqual(dev.sleep_states([]), [])
+
+
+class FakeSource:
+    """Ready while it has batches; read() hands out the next one and notes it."""
+
+    def __init__(self, name, events, locked=False):
+        self.r, self.w = os.pipe()
+        self.name, self.events, self.locked = name, events, locked
+        self.batches = []
+
+    def feed(self, *batches):
+        for batch in batches:
+            self.batches.append(batch)
+            os.write(self.w, b"x")
+
+    def fileno(self):
+        return self.r
+
+    def read(self):
+        os.read(self.r, 1)
+        batch = self.batches.pop(0)
+        self.events.append((self.name, batch))
+        if not self.batches and self.then:
+            self.then()
+        return batch
+
+    def take(self):
+        self.events.append("take")
+
+    def release(self):
+        self.events.append("release")
+
+    def close(self):
+        os.close(self.r)
+        os.close(self.w)
+
+
+class Suspend(unittest.TestCase):
+    """lock_watch() with fake sources: the sleep batches come first, then the
+    lock's, then the lock source goes away and lock_watch() returns."""
+
+    def watch(self, sleep_batches, lock_batches=(), locked=False, kiosk_active=True):
+        events = []
+        lock = FakeSource("lock", events, locked)
+        sleep = FakeSource("sleep", events)
+        sleep.then = lambda: lock.feed(*lock_batches, None)
+        lock.then = None
+        sleep.feed(*sleep_batches)
+
+        def fake_run(args, **_kwargs):
+            if args[2] != "is-active":
+                events.append(args[2])
+            return subprocess.CompletedProcess(args, 0 if kiosk_active else 3, "", "")
+        for name, value in (("lock_source", lambda: lock), ("sleep_watch", lambda: sleep),
+                            ("lock_settings", lambda: None), ("log", lambda _m: None)):
+            self.addCleanup(setattr, dev, name, getattr(dev, name))
+            setattr(dev, name, value)
+        self.addCleanup(setattr, dev.subprocess, "run", dev.subprocess.run)
+        dev.subprocess.run = fake_run
+        self.assertEqual(dev.lock_watch(), 1)
+        return events[:-1]          # without the lock source going away
+
+    def test_stopped_before_and_started_after(self):
+        self.assertEqual(self.watch([[True], [False]]),
+                         [("sleep", [True]), "stop", "release",
+                          ("sleep", [False]), "take", "start"])
+
+    def test_locked_through_the_resume_it_waits_for_the_unlock(self):
+        self.assertEqual(self.watch([[True], [False]], [[False]], locked=True),
+                         ["stop", ("sleep", [True]), "release", ("sleep", [False]), "take",
+                          ("lock", [False]), "start"])
+
+    def test_nothing_to_stop(self):
+        self.assertEqual(self.watch([[True, False]], kiosk_active=False),
+                         [("sleep", [True, False]), "release", "take"])
 
 
 class NoLockSource(unittest.TestCase):

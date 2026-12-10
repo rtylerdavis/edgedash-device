@@ -403,7 +403,7 @@ def kiosk(cmd):
             "running the kiosk the old way")
         os.execvp(cmd[0], cmd)
     client = None
-    waiting_logged = False
+    waiting = None
     while True:
         # Before every look at what is offered for leasing, so the kiosk never
         # takes a lease on an Edge the desktop already uses as a monitor.
@@ -418,9 +418,15 @@ def kiosk(cmd):
         conn = client.find(CONNECTOR, gpu_of_card(edge_card(CONNECTOR)))
         if conn is not None:
             return run_on_lease(client, conn, cmd)
-        if not waiting_logged:
-            log(f"waiting for the compositor to offer {CONNECTOR} for leasing")
-            waiting_logged = True
+        if client.find(CONNECTOR) is not None:
+            # GNOME after a resume (REPORT-ubuntu-nvidia.md).
+            now = (f"the compositor offers {CONNECTOR} only from another GPU, where it "
+                   "cannot be leased; replugging the Edge brings the right offer back")
+        else:
+            now = f"waiting for the compositor to offer {CONNECTOR} for leasing"
+        if now != waiting:
+            log(now)
+            waiting = now
         client.dispatch(DESKTOP_RECHECK_SECONDS)
 
 
@@ -688,6 +694,96 @@ class HyprlandLock:
         return states
 
 
+def sleep_states(lines):
+    """PrepareForSleep in lines from gdbus monitor, oldest first: True as a
+    suspend begins, False after the resume.
+
+    "/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)"
+    """
+    states = []
+    for raw in lines:
+        line = raw.decode(errors="replace") if isinstance(raw, bytes) else raw
+        if "org.freedesktop.login1.Manager.PrepareForSleep " in line:
+            states.append("(true" in line)
+    return states
+
+
+class SleepWatch:
+    """Suspends and resumes, from logind, with a delay lock that buys time.
+
+    As a suspend begins GNOME switches every screen off, the Edge included,
+    and its lock signal comes only some 40 ms before the freeze
+    (REPORT-ubuntu-nvidia.md): too late to stop the kiosk. logind says
+    PrepareForSleep first and then waits, up to InhibitDelayMaxSec (5 s by
+    default), for everyone holding a delay lock. The lock is systemd-inhibit
+    running cat: release() closes cat's input once the kiosk is stopped,
+    and take() starts another after the resume. Should this process die,
+    cat sees the end of its input too, so the lock never outlives it.
+    """
+
+    name = "logind's PrepareForSleep"
+
+    def __init__(self):
+        self.monitor = subprocess.Popen(
+            ["gdbus", "monitor", "--system", "--dest", "org.freedesktop.login1",
+             "--object-path", "/org/freedesktop/login1"],
+            stdout=subprocess.PIPE, bufsize=0)
+        self.pending = b""
+        self.inhibitor = None
+        self.take()
+
+    def take(self):
+        if self.inhibitor is not None and self.inhibitor.poll() is None:
+            return
+        self.inhibitor = subprocess.Popen(
+            ["systemd-inhibit", "--what=sleep", "--mode=delay", "--who=edge-device",
+             "--why=Stops the Edge's kiosk before the suspend", "cat"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            self.inhibitor.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            return
+        error = self.inhibitor.stderr.read().decode(errors="replace").strip()
+        self.inhibitor = None
+        log(f"no delay lock on suspend ({error or 'systemd-inhibit failed'}); "
+            "a suspend may switch the Edge off before the kiosk is stopped")
+
+    def release(self):
+        if self.inhibitor is not None:
+            self.inhibitor.stdin.close()
+            try:
+                self.inhibitor.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.inhibitor.kill()
+                self.inhibitor.wait()
+            self.inhibitor = None
+
+    def close(self):
+        self.release()
+        self.monitor.kill()
+        self.monitor.wait()
+
+    def fileno(self):
+        return self.monitor.stdout.fileno()
+
+    def read(self):
+        """The states that arrived, oldest first; None once gdbus is gone."""
+        chunk = os.read(self.fileno(), 4096)
+        if not chunk:
+            return None
+        *lines, self.pending = (self.pending + chunk).split(b"\n")
+        return sleep_states(lines)
+
+
+def sleep_watch():
+    """A SleepWatch, or None when logind cannot be watched."""
+    try:
+        return SleepWatch()
+    except OSError as e:
+        log(f"not watching for suspends: {e}")
+        return None
+
+
 def lock_source():
     """What says when the session locks, or None.
 
@@ -721,29 +817,36 @@ def lock_watch():
     then only applies the quiet hours: there, once the session has been
     locked for the set time, the kiosk is stopped as above; when they end
     with the session still locked, it is started again, on the lock screen.
+
+    Whatever the lock screen setting, the kiosk is also stopped as a suspend
+    begins (see SleepWatch) and started again after the resume, once the
+    rules above want it.
     """
     def systemctl(*args):
         return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
 
     stopped_by_us = False
     locked = False
+    asleep = False
     locked_since = datetime.datetime.now()
 
     def apply():
         nonlocal stopped_by_us
         now = datetime.datetime.now()
         settings = lock_settings() if locked else None
-        on = wants_picture(locked, locked_since, now, settings)
+        on = not asleep and wants_picture(locked, locked_since, now, settings)
         if not on and not stopped_by_us:
             if systemctl("is-active", "--quiet", KIOSK_UNIT).returncode == 0:
                 systemctl("stop", KIOSK_UNIT)
                 stopped_by_us = True
-                log("session locked: kiosk stopped" if not (settings or {}).get("enabled")
-                    else "quiet hours: kiosk stopped")
+                # GNOME's screensaver goes active on an idle blank too.
+                log("suspending: kiosk stopped" if asleep
+                    else "quiet hours: kiosk stopped" if (settings or {}).get("enabled")
+                    else "screen locked or blanked: kiosk stopped")
         elif on and stopped_by_us:
             systemctl("start", "--no-block", KIOSK_UNIT)
             stopped_by_us = False
-            log("session unlocked: kiosk started" if not locked else "quiet hours over: kiosk started")
+            log("quiet hours over: kiosk started" if locked else "unlocked: kiosk started")
 
     source = lock_source()
     if source is None:
@@ -754,12 +857,32 @@ def lock_watch():
     locked = source.locked
     apply()
     log(f"watching the screen locker ({source.name})")
+    sleep = sleep_watch()
+    if sleep is not None:
+        log(f"watching for suspends ({sleep.name})")
     while True:
         # While locked the schedule is looked at again now and then; unlocked
         # there is nothing to wait for but the next lock.
-        ready, _, _ = select.select([source], [], [], LOCK_RECHECK_SECONDS if locked else None)
+        watched = [source] if sleep is None else [source, sleep]
+        ready, _, _ = select.select(watched, [], [], LOCK_RECHECK_SECONDS if locked else None)
         if not ready:
             apply()
+            continue
+        if sleep in ready:
+            states = sleep.read()
+            if states is None:
+                log(f"{sleep.name} went away; not watching for suspends any more")
+                sleep.close()
+                sleep = None
+            for now_asleep in states or ():
+                asleep = now_asleep
+                if asleep:
+                    apply()
+                    sleep.release()
+                else:
+                    sleep.take()
+                    apply()
+        if source not in ready:
             continue
         states = source.read()
         if states is None:
@@ -770,6 +893,8 @@ def lock_watch():
             locked = now_locked
             apply()
     log(f"{source.name} went away")
+    if sleep is not None:
+        sleep.close()
     return 1
 
 

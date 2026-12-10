@@ -46,11 +46,11 @@ try one, an issue with what happened is very welcome.
    flag, which cage would otherwise honour by refusing to draw.
 4. **Touch.** A udev rule lets your user read the Edge's touchscreen, so cage
    reads it directly. The shim takes the touchscreen for cage alone (an
-   exclusive grab), so touches on the dashboard never reach the desktop, and
-   KDE's own use of it is switched off as well. The shim refuses cage every
-   other input device, even ones your user may open (members of the `input`
-   group may open all of them), so the dashboard never gets the keyboard or
-   the touchpad.
+   exclusive grab), so touches on the dashboard never reach the desktop,
+   while the desktop keeps the touchscreen for when the Edge is an ordinary
+   monitor. The shim refuses cage every other input device, even ones your
+   user may open (members of the `input` group may open all of them), so the
+   dashboard never gets the keyboard or the touchpad.
 5. **Locking.** The desktop's lock screen cannot cover a leased output, so a
    small watcher stops the kiosk when the session locks (the Edge goes dark)
    and starts it on unlock. It learns of locks from Hyprland's lock
@@ -92,7 +92,8 @@ The installer:
    press Enter to cancel: nothing has changed at that point. It also checks
    by itself that the window landed on the right screen;
 3. copies its files to `~/.local/share/edge-device` and builds the shim there;
-4. writes the systemd units and switches off KDE's use of the touchscreen;
+4. writes the systemd units (and switches KDE's use of the touchscreen back
+   on, if an older version of this switched it off);
 5. runs `root-setup.sh` with sudo for the system part, which builds the
    override from the EDID on that connector itself and refuses anything that
    is not a Xeneon Edge.
@@ -106,7 +107,7 @@ Then reboot. The Edge comes up as a device with the dashboard on it.
 | `~/.local/share/edge-device/` | the scripts and `lease_shim.so` |
 | `~/.config/systemd/user/edge-kiosk.service.d/10-edge-device.conf` | runs Edge Dash's kiosk through the launcher; its own command is kept |
 | `~/.config/systemd/user/edge-lock-watch.service` | the lock watcher |
-| `~/.config/kcminputrc` | the Edge's touchscreen switched off for KDE |
+| `~/.config/kcminputrc` | only if an older version switched the Edge's touchscreen off for KDE: switched back on |
 | `/usr/lib/firmware/edid/xeneon-edge-nondesktop.bin` | the EDID the kernel loads |
 | `/etc/dracut.conf.d/90-xeneon-edge-edid.conf` | puts that file in the initramfs, where the GPU driver loads |
 | `/etc/udev/rules.d/71-xeneon-edge-touch.rules` | touchscreen access for your user |
@@ -147,8 +148,7 @@ old kernel argument is replaced.
 ./edge_setup.py uninstall     # from the clone, or from ~/.local/share/edge-device
 ```
 
-Then reboot. The Edge is an ordinary monitor again; KDE uses its touchscreen
-again once you log in.
+Then reboot. The Edge is an ordinary monitor again.
 
 ## Checking on it
 

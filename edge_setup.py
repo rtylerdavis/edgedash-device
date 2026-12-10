@@ -284,6 +284,19 @@ def touch_group(device):
             "--group", str(device["product"]), "--group", device["name"]]
 
 
+def kde_touch_switched_off(device):
+    """Whether kcminputrc has KDE's use of this touchscreen switched off."""
+    return run(["kreadconfig6", *touch_group(device), "--key", "Enabled"],
+               check=False, capture_output=True).stdout.strip() == "false"
+
+
+def clear_kde_touch_switch_off(device):
+    """Undo the switch-off older versions wrote; nothing else in kcminputrc."""
+    if kde_touch_switched_off(device):
+        run(["kwriteconfig6", *touch_group(device), "--key", "Enabled", "--delete"],
+            check=False)
+
+
 def install(dry_run, unsupported):
     errors, warnings = preflight(unsupported)
     for warning in warnings:
@@ -319,8 +332,7 @@ def install(dry_run, unsupported):
         f"copy the files to {TARGET} and build lease_shim.so there",
         f"write {DROPIN}, so {KIOSK_UNIT} runs on the Edge (connector {connector})",
         f"write and enable {LOCK_UNIT}",
-        ("switch off KDE's use of the touchscreen ("
-         + (", ".join(d["name"] for d in touch) or "not found, skipped") + ")"),
+        "switch KDE's use of the touchscreen back on, if an older version switched it off",
         f"with sudo: root-setup.sh install {connector} (EDID override, kernel argument, "
         "initramfs, touch udev rule)",
     ]
@@ -343,13 +355,12 @@ def install(dry_run, unsupported):
     run(["systemctl", "--user", "enable", LOCK_UNIT_NAME])
     run(["systemctl", "--user", "try-restart", LOCK_UNIT_NAME], check=False)
 
-    # The touchscreen goes to cage directly. KDE would otherwise also read it
-    # while the Edge is outside the desktop, and move the cursor with touches.
+    # Older versions switched KDE's use of the touchscreen off, so touches
+    # would not reach the desktop while cage ran. The shim's grab does that
+    # now, and with KDE's use left on, touch also works when the Edge falls
+    # back to being an ordinary monitor.
     for device in touch:
-        run(["kwriteconfig6", *touch_group(device), "--key", "Enabled", "false"])
-    if not touch:
-        say("warning: the Edge's touchscreen was not found; touch may move the desktop "
-            "cursor after the reboot. Plug in the USB part of the connection and run install again.")
+        clear_kde_touch_switch_off(device)
 
     say("Now the root part; sudo asks for your password.")
     run(["sudo", "bash", str(TARGET / "root-setup.sh"), "install", connector])
@@ -375,7 +386,7 @@ def uninstall():
         pass
     run(["systemctl", "--user", "daemon-reload"])
     for device in edge_hw.touch_devices():
-        run(["kwriteconfig6", *touch_group(device), "--key", "Enabled", "--delete"], check=False)
+        clear_kde_touch_switch_off(device)
 
     say("Now the root part; sudo asks for your password.")
     run(["sudo", "bash", str(HERE / "root-setup.sh"), "uninstall"])
@@ -388,8 +399,7 @@ def uninstall():
     except OSError:
         pass
     say()
-    say("Removed. Reboot, and the Edge is an ordinary monitor again; KDE uses its "
-        "touchscreen again after you log in.")
+    say("Removed. Reboot, and the Edge is an ordinary monitor again.")
     return 0
 
 
@@ -406,9 +416,9 @@ def status():
         f"{state('is-active', LOCK_UNIT_NAME)}")
     say(f"kiosk:                 {state('is-active', KIOSK_UNIT)}")
     for device in edge_hw.touch_devices():
-        enabled = run(["kreadconfig6", *touch_group(device), "--key", "Enabled"],
-                      check=False, capture_output=True).stdout.strip()
-        say(f"KDE touch ({device['name']}): {'off' if enabled == 'false' else 'on'}")
+        if kde_touch_switched_off(device):
+            say(f"KDE touch ({device['name']}): switched off by an older version; "
+                "install switches it back on")
     for c in edge_hw.connectors():
         if c["connected"]:
             say(f"{c['name']:<22} {c['model'] or '?'}"

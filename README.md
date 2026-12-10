@@ -30,13 +30,14 @@ Device mode itself has also been tried by hand, without the installer, on:
   except suspend. After any suspend GNOME stops offering the Edge for
   leasing until it is replugged, a GNOME bug. GNOME's own for-lease setting
   also works there in place of the EDID override, with no root and no boot
-  changes, and re-applying it after a suspend brings the Edge back; that is
-  the planned way for GNOME. See [REPORT-ubuntu-nvidia.md](REPORT-ubuntu-nvidia.md).
+  changes, and re-applying it after a suspend brings the Edge back. See
+  [REPORT-ubuntu-nvidia.md](REPORT-ubuntu-nvidia.md).
 
-Other distributions, desktops and GPUs have not been tried. The installer
-stops on other distributions and desktops unless you pass `--unsupported`,
-and without Fedora's boot tools (grubby, dracut) it stops regardless. If you
-try one, an issue with what happened is very welcome.
+The installer handles two setups: **KDE Plasma on Fedora 45**, with the EDID
+override, and **GNOME 48 or later on any distribution**, with GNOME's
+for-lease setting. The GNOME path is new; an issue with how it went is very
+welcome. The installer stops on other desktops unless you pass
+`--unsupported`, and on KDE without Fedora's boot tools (grubby, dracut).
 
 ## How it works
 
@@ -44,8 +45,12 @@ try one, an issue with what happened is very welcome.
    with one extra DisplayID block that says "head-mounted VR". The kernel
    then marks that connector non-desktop (`drm.edid_firmware` on the kernel
    command line).
+   On GNOME there is no override: GNOME's own for-lease setting takes the
+   Edge out of the layout instead, saved in `~/.config/monitors.xml`, with no
+   root and no boot changes.
 2. **DRM lease.** KDE keeps non-desktop outputs out of the desktop and offers
-   them for leasing instead (the `wp_drm_lease_device_v1` Wayland protocol).
+   them for leasing instead (the `wp_drm_lease_device_v1` Wayland protocol),
+   and GNOME does the same with the monitors set for lease.
    `edge_device.py` takes that lease when the kiosk starts.
 3. **cage on the lease.** [cage](https://github.com/cage-kiosk/cage), a
    single-app Wayland compositor, runs on the leased output with the
@@ -72,11 +77,14 @@ try one, an issue with what happened is very welcome.
 
 ## Requirements
 
-- Fedora 45 with KDE Plasma, in a Wayland session
+- Fedora 45 with KDE Plasma, or GNOME 48 or later on any distribution, in a
+  Wayland session
 - Edge Dash installed, with its kiosk (`edge-kiosk.service`) running on the
   Edge as an ordinary monitor
-- `sudo dnf install cage gcc`; everything else it uses (grubby, dracut,
-  kwriteconfig6) comes with Fedora KDE
+- On KDE: `sudo dnf install cage gcc`; everything else it uses (grubby,
+  dracut, kwriteconfig6) comes with Fedora KDE
+- On GNOME: cage, gcc and PyGObject, for example
+  `sudo apt install cage build-essential python3-gi` on Ubuntu
 - The Edge connected for picture (DisplayPort or USB-C) and for touch (the
   same USB-C cable, or its USB cable). A USB-C cable has to carry video: the
   one that comes with the Edge does, but many others carry only USB 2.0,
@@ -108,6 +116,12 @@ The installer:
 
 Then reboot. The Edge comes up as a device with the dashboard on it.
 
+On GNOME, step 5 is different and there is no reboot. `root-setup.sh` only
+installs the touch rule, and then GNOME is asked to set the Edge for lease.
+**GNOME asks whether to keep the display settings: choose Keep Changes**,
+or it puts them back by itself after a few seconds. The dashboard then moves
+onto the Edge as a device.
+
 ### What it changes
 
 | Where | What |
@@ -120,6 +134,10 @@ Then reboot. The Edge comes up as a device with the dashboard on it.
 | `/etc/dracut.conf.d/90-xeneon-edge-edid.conf` | puts that file in the initramfs, where the GPU driver loads |
 | `/etc/udev/rules.d/71-xeneon-edge-touch.rules` | touchscreen access for your user |
 | kernel command line | `drm.edid_firmware=<connector>:edid/xeneon-edge-nondesktop.bin`, through grubby, `/etc/kernel/cmdline` and `/etc/default/grub` |
+
+On GNOME, the last four rows are replaced by one: `~/.config/monitors.xml`,
+GNOME's own display settings, with the Edge set for lease. Nothing outside
+your home folder changes but the touch rule.
 
 Edge Dash's own installation is not touched, and the drop-in survives
 reinstalling it.
@@ -148,7 +166,8 @@ current connector, or `./edge_setup.py uninstall` to remove it.
 
 Plug it into the new port and run `./edge_setup.py install` again. On the new
 port the Edge is an ordinary monitor again, so the code is shown there; the
-old kernel argument is replaced.
+old kernel argument is replaced. On GNOME the for-lease setting belongs to
+the port too, so the same applies.
 
 ## Uninstall
 
@@ -156,7 +175,9 @@ old kernel argument is replaced.
 ./edge_setup.py uninstall     # from the clone, or from ~/.local/share/edge-device
 ```
 
-Then reboot. The Edge is an ordinary monitor again.
+Then reboot. The Edge is an ordinary monitor again. On GNOME there is no
+reboot: GNOME asks again whether to keep the display settings, with the Edge
+back in the layout at 100%.
 
 ## Checking on it
 
@@ -174,6 +195,9 @@ locker (org.freedesktop.ScreenSaver)`. If nothing on the desktop says when
 the session locks, it logs a `WARNING` and stops, and `edge-lock-watch`
 shows as failed: then the Edge stays on, and the dashboard usable, while the
 session is locked. Please open an issue with that log.
+
+On GNOME, after a suspend, `GNOME has <connector> set for lease but does not
+offer it; applying its display settings again` is expected (see Caveats).
 
 Harmless lines in the kiosk log: `Failed to drop master`, `failed to get
 read-only DRM FD`, `Failed to create wlr_drm_lease_manager_v1`, the Xwayland
@@ -205,14 +229,20 @@ back when they end.
 ## Caveats
 
 - If the Edge ever turns up as an ordinary monitor (override missing, an
-  older kernel picked at boot), the kiosk runs the old way, as a window,
-  and goes back onto the lease by itself once the override is active again
-  (after a replug, or the next boot). Touch on the Edge as an ordinary
-  monitor follows KDE's own touchscreen setting (System Settings,
-  Touchscreen), which may point it at another screen.
-- KDE no longer controls the Edge's brightness.
-- Turning the screens off without locking (idle power-off) leaves the Edge
-  on.
+  older kernel picked at boot, or on GNOME the for-lease setting off), the
+  kiosk runs the old way, as a window, and goes back onto the lease by
+  itself once the Edge is a device again (after a replug, or the next boot).
+  Touch on the Edge as an ordinary monitor follows the desktop's own
+  touchscreen setting, which may point it at another screen.
+- The desktop no longer controls the Edge's brightness.
+- On KDE, turning the screens off without locking (idle power-off) leaves
+  the Edge on. GNOME says when it blanks its screens, and the Edge goes dark
+  with them.
+- On GNOME, the login screen does not read your display settings, so it
+  shows on the Edge like on any monitor, and touches there go to it.
+- After a suspend GNOME stops offering the Edge for leasing (a GNOME bug).
+  The launcher applies GNOME's display settings again, which brings it back
+  within a few seconds.
 - After the Edge moves in or out of the desktop (first setup, fallback,
   replugging while the override is off), Plasma can keep a stale screen edge
   and push notification popups half off the screen. Restarting Plasma

@@ -39,10 +39,36 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # -I leaves the script's own folder off the module path.
 sys.path.insert(0, HERE)
 import edge_hw  # noqa: E402
+import edge_mutter  # noqa: E402
 
+
+def installed_settings():
+    """EDGE_* from the kiosk drop-in edge_setup.py writes, for check and the
+    other commands run by hand, outside the unit."""
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    path = os.path.join(config, "systemd", "user", "edge-kiosk.service.d",
+                        "10-edge-device.conf")
+    settings = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                key, sep, value = line.strip().partition("=")
+                name, sep2, val = value.partition("=")
+                if sep and sep2 and key == "Environment" and name.startswith("EDGE_"):
+                    settings[name] = val
+    except OSError:
+        pass
+    return settings
+
+
+_installed = installed_settings()
 # The Edge's connector (DP-3, HDMI-A-1): set by the installer in the units,
 # otherwise the one the running kernel's EDID override names.
-CONNECTOR = os.environ.get("EDGE_CONNECTOR") or edge_hw.active_override()
+CONNECTOR = (os.environ.get("EDGE_CONNECTOR") or _installed.get("EDGE_CONNECTOR")
+             or edge_hw.active_override())
+# How the Edge is kept out of the desktop: "edid", the kernel's EDID override
+# (KDE, Hyprland), or "mutter", GNOME's own for-lease setting (edge_mutter.py).
+METHOD = os.environ.get("EDGE_METHOD") or _installed.get("EDGE_METHOD", "edid")
 SHIM = os.path.join(HERE, "lease_shim.so")
 KIOSK_UNIT = "edge-kiosk.service"
 # The dashboard's backend, for its lock screen settings.
@@ -57,6 +83,10 @@ NO_LOCK_SOURCE = 3
 # override not active, after a boot or because it was cleared), while waiting
 # for it and while cage runs on it. It is a read of sysfs, so it is cheap.
 DESKTOP_RECHECK_SECONDS = 5
+# With METHOD "mutter", how often GNOME's display settings may be applied
+# again when it has the Edge set for lease but does not offer it (it stops
+# after a suspend).
+REAPPLY_SECONDS = 30
 # Run the old way, the kiosk is stopped for the lease this soon after the
 # override is active again; again a read of sysfs.
 DEVICE_RECHECK_SECONDS = 2
@@ -276,7 +306,41 @@ def edge_is_desktop_output(connectors=None):
     """
     if connectors is None:
         connectors = edge_hw.connectors()
+    if METHOD == "mutter":
+        return mutter_says(edge_mutter.in_layout, connectors)
     return any(c["connected"] and c["edge"] and not c["nondesktop"] for c in connectors)
+
+
+def how_kept_out(on):
+    """What keeps the Edge out of the desktop, for the log."""
+    if METHOD == "mutter":
+        return "set for lease in GNOME" if on else "not set for lease in GNOME"
+    return "EDID override active" if on else "EDID override not active"
+
+
+_mutter_error = None
+
+
+def mutter_says(question, connectors):
+    """GNOME's answer to question(state, connector) for any plugged-in Edge.
+
+    With METHOD "mutter" the kernel's flag stays off, so whether the Edge is
+    a monitor or set for lease is GNOME's to say. False when it cannot be
+    asked; that is logged once.
+    """
+    global _mutter_error
+    names = [c["name"] for c in connectors if c["connected"] and c["edge"]]
+    if not names:
+        return False
+    try:
+        state = edge_mutter.current_state()
+    except edge_mutter.MutterError as e:
+        if str(e) != _mutter_error:
+            log(f"cannot ask GNOME about the Edge: {e}")
+            _mutter_error = str(e)
+        return False
+    _mutter_error = None
+    return any(question(state, name) for name in names)
 
 
 DRM_IOCTL_MODE_GETRESOURCES = 0xC04064A0
@@ -346,9 +410,12 @@ def stop_child(child, what):
 
 
 def edge_is_device(connectors=None):
-    """Whether an Edge is plugged in with the EDID override active."""
+    """Whether an Edge is plugged in and kept out of the desktop: the EDID
+    override active, or with METHOD "mutter", set for lease in GNOME."""
     if connectors is None:
         connectors = edge_hw.connectors()
+    if METHOD == "mutter":
+        return mutter_says(edge_mutter.is_for_lease, connectors)
     return any(c["connected"] and c["edge"] and c["nondesktop"] for c in connectors)
 
 
@@ -374,7 +441,7 @@ def run_ordinary(cmd):
         if readable:
             return child.wait()
         if edge_is_device():
-            log("the Edge is a device again (EDID override active); "
+            log(f"the Edge is a device again ({how_kept_out(True)}); "
                 "stopping the kiosk, to run it on the lease")
             stop_child(child, "the kiosk")
             os.close(pidfd)
@@ -449,7 +516,7 @@ def run_on_lease(client, conn, cmd):
             # drives the Edge as a monitor while cage still holds the lease:
             # on Hyprland the two then fight over it, a frame each. No
             # blank(): the output is the desktop's now.
-            log("the Edge is an ordinary monitor now (EDID override not active); "
+            log(f"the Edge is an ordinary monitor now ({how_kept_out(False)}); "
                 "stopping cage")
             stop_cage()
             return 1
@@ -473,6 +540,7 @@ def kiosk(cmd):
         os.execvp(cmd[0], cmd)
     client = None
     waiting = None
+    reapplied = None
     while True:
         # Before every look at what is offered for leasing, so the kiosk never
         # takes a lease on an Edge the desktop already uses as a monitor.
@@ -483,7 +551,7 @@ def kiosk(cmd):
             time.sleep(FALLBACK_SETTLE_SECONDS)
             if not edge_is_desktop_output():
                 continue
-            log("the Edge is an ordinary monitor (EDID override not active); "
+            log(f"the Edge is an ordinary monitor ({how_kept_out(False)}); "
                 "running the kiosk the old way")
             code = run_ordinary(cmd)
             if code is not None:
@@ -495,6 +563,19 @@ def kiosk(cmd):
         conn = client.find(CONNECTOR, gpu_of_card(edge_card(CONNECTOR)))
         if conn is not None:
             return run_on_lease(client, conn, cmd)
+        if METHOD == "mutter" and (
+                reapplied is None or time.monotonic() - reapplied >= REAPPLY_SECONDS) and (
+                edge_is_device()):
+            # Set for lease but not offered: GNOME after a suspend. Applying
+            # its display settings again makes it offer the Edge again
+            # (REPORT-ubuntu-nvidia.md section 10).
+            log(f"GNOME has {CONNECTOR} set for lease but does not offer it; "
+                "applying its display settings again")
+            try:
+                edge_mutter.reapply()
+            except edge_mutter.MutterError as e:
+                log(f"could not apply GNOME's display settings again: {e}")
+            reapplied = time.monotonic()
         if client.find(CONNECTOR) is not None:
             # GNOME after a resume (REPORT-ubuntu-nvidia.md).
             now = (f"the compositor offers {CONNECTOR} only from another GPU, where it "
@@ -511,6 +592,13 @@ def check():
     if not CONNECTOR:
         log("no connector set (EDGE_CONNECTOR, or an active EDID override)")
         return 1
+    if METHOD == "mutter":
+        try:
+            state = edge_mutter.current_state()
+            log(f"GNOME: {CONNECTOR} set for lease: {edge_mutter.is_for_lease(state, CONNECTOR)}, "
+                f"in the layout: {edge_mutter.in_layout(state, CONNECTOR)}")
+        except edge_mutter.MutterError as e:
+            log(f"cannot ask GNOME: {e}")
     client = LeaseClient()
     offered = [f"{i.get('name')} ({os.path.basename(client.devices[i['device']] or '?')})"
                for i in client.connectors.values() if not i["withdrawn"]]

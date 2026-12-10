@@ -3,6 +3,9 @@
 #   sudo bash root-setup.sh install CONNECTOR   make the Edge on CONNECTOR non-desktop from boot on
 #   sudo bash root-setup.sh uninstall           undo all of it (a reboot then finishes)
 #   sudo bash root-setup.sh status [CONNECTOR]  show what is in place
+#   sudo bash root-setup.sh touch-install       only the touch udev rule (GNOME, which
+#   sudo bash root-setup.sh touch-uninstall     keeps the Edge out of the desktop itself)
+#   sudo bash root-setup.sh touch-status
 set -euo pipefail
 
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -121,5 +124,19 @@ case "${1:-status}" in
         echo "running kernel has it:   $(has /proc/cmdline)"
         echo "live parameter:          '$(cat /sys/module/drm/parameters/edid_firmware)'"
         echo "touch udev rule:         $([ -f "$UDEV_RULE" ] && echo yes || echo no)" ;;
-    *) echo "usage: $0 install CONNECTOR|uninstall|status [CONNECTOR]"; exit 2 ;;
+    touch-install)
+        install -m 0644 "$HERE/71-xeneon-edge-touch.rules" "$UDEV_RULE"
+        udevadm control --reload
+        # Now, not at the next boot: there is no reboot on this path.
+        udevadm trigger --action=change --subsystem-match=input
+        bash "$0" touch-status ;;
+    touch-uninstall)
+        rm -f "$UDEV_RULE"
+        udevadm control --reload
+        udevadm trigger --action=change --subsystem-match=input
+        bash "$0" touch-status ;;
+    touch-status)
+        echo "touch udev rule:         $([ -f "$UDEV_RULE" ] && echo yes || echo no)" ;;
+    *) echo "usage: $0 install CONNECTOR|uninstall|status [CONNECTOR]|touch-install|touch-uninstall|touch-status"
+       exit 2 ;;
 esac

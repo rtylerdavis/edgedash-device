@@ -10,6 +10,17 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import edge_device as dev  # noqa: E402
 
+_method = dev.METHOD
+
+
+def setUpModule():
+    # The launcher reads the installed drop-in; these are about the EDID way.
+    dev.METHOD = "edid"
+
+
+def tearDownModule():
+    dev.METHOD = _method
+
 
 def conn(name, connected=True, edge=False, nondesktop=False, dpms="On"):
     return {"name": name, "card": "card0", "driver": "xe", "connected": connected,

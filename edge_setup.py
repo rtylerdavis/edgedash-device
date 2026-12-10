@@ -11,7 +11,11 @@ is. --dry-run stops after that and prints what install would do.
 --unsupported skips the distribution, desktop and GPU checks, for testing
 elsewhere.
 
-Standard library only. See README.md.
+On KDE (Fedora) the Edge is kept out of the desktop by an EDID override
+from boot on; on GNOME 48 and later by GNOME's own for-lease setting, with
+no boot changes (edge_mutter.py).
+
+Standard library only, and on GNOME PyGObject. See README.md.
 """
 
 import os
@@ -22,11 +26,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 # -I leaves the script's own folder off the module path.
 sys.path.insert(0, str(HERE))
 import edge_hw  # noqa: E402
+import edge_mutter  # noqa: E402
 
 DATA = pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local" / "share")
 CONFIG = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config")
@@ -38,11 +44,19 @@ LOCK_UNIT = UNIT_DIR / LOCK_UNIT_NAME
 KIOSK_UNIT = "edge-kiosk.service"
 
 #: What install copies into TARGET; lease_shim.so is built there.
-FILES = ("edge_device.py", "edge_hw.py", "edge_setup.py", "identify.py", "lease_shim.c",
-         "root-setup.sh", "71-xeneon-edge-touch.rules", "README.md")
-SUPPORTED = {("fedora", "45")}
-COMMANDS = ("cage", "gcc", "grubby", "dracut", "lsinitrd", "gdbus", "kwriteconfig6",
-            "kreadconfig6", "sudo", "systemctl")
+FILES = ("edge_device.py", "edge_hw.py", "edge_mutter.py", "edge_setup.py", "identify.py",
+         "lease_shim.c", "root-setup.sh", "71-xeneon-edge-touch.rules", "README.md")
+#: Distributions tried, for each desktop. On KDE the boot side is Fedora's
+#: (grubby, dracut); on GNOME nothing depends on the distribution.
+SUPPORTED = {"kde": {("fedora", "45")}, "gnome": {("ubuntu", "26.04")}}
+COMMANDS = {"kde": ("cage", "gcc", "grubby", "dracut", "lsinitrd", "gdbus", "kwriteconfig6",
+                    "kreadconfig6", "sudo", "systemctl"),
+            "gnome": ("cage", "gcc", "gdbus", "gnome-shell", "sudo", "systemctl")}
+#: GNOME's for-lease setting came with GNOME 48.
+GNOME_MIN = 48
+MONITORS_XML = CONFIG / "monitors.xml"
+#: How long GNOME's "keep these display settings?" may wait for an answer.
+KEEP_SECONDS = 40
 #: GPU drivers it has been tried with; nvidia is refused, others warned about.
 DRIVERS_TRIED = {"amdgpu"}
 DRIVERS_EXPECTED = {"amdgpu", "i915", "xe"}
@@ -111,27 +125,61 @@ def kiosk_python(command):
     return "/usr/bin/python3"
 
 
+def desktop(current=None):
+    """"kde", "gnome", or None, from XDG_CURRENT_DESKTOP (ubuntu:GNOME too)."""
+    names = (current if current is not None
+             else os.environ.get("XDG_CURRENT_DESKTOP", "")).upper().split(":")
+    if "KDE" in names:
+        return "kde"
+    if "GNOME" in names:
+        return "gnome"
+    return None
+
+
+def gnome_version(text):
+    """The major version in `gnome-shell --version`, or None."""
+    for word in text.split():
+        major = word.split(".")[0]
+        if major.isdigit():
+            return int(major)
+    return None
+
+
 def preflight(unsupported):
-    """Problems that stop the install, and warnings that do not."""
+    """Problems that stop the install, warnings that do not, and the desktop."""
     errors, warnings = [], []
     if os.geteuid() == 0:
         errors.append("Run this as yourself, not with sudo; it asks for sudo when it needs it.")
-    release = os_release()
-    distro = (release.get("ID", "?"), release.get("VERSION_ID", "?"))
-    if distro not in SUPPORTED:
-        (warnings if unsupported else errors).append(
-            f"Only Fedora 45 has been tried so far, this is {release.get('PRETTY_NAME', distro)}.")
     if os.environ.get("XDG_SESSION_TYPE") != "wayland":
         errors.append("This needs a Wayland session: the Edge is leased from the compositor.")
-    if "KDE" not in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":"):
+    kind = desktop()
+    if kind is None:
         (warnings if unsupported else errors).append(
-            "Only KDE Plasma has been tried so far.")
-    missing = [c for c in COMMANDS if shutil.which(c) is None]
+            "Only KDE Plasma and GNOME have been tried so far.")
+    path = kind or "kde"
+    release = os_release()
+    distro = (release.get("ID", "?"), release.get("VERSION_ID", "?"))
+    if distro not in SUPPORTED[path]:
+        tried = ", ".join(f"{d} {v}" for d, v in sorted(SUPPORTED[path]))
+        message = (f"On {'GNOME' if path == 'gnome' else 'KDE'} only {tried} has been tried "
+                   f"so far, this is {release.get('PRETTY_NAME', distro)}.")
+        # GNOME's path changes nothing that depends on the distribution.
+        (warnings if unsupported or path == "gnome" else errors).append(message)
+    missing = [c for c in COMMANDS[path] if shutil.which(c) is None]
     if missing:
         errors.append(f"Missing commands: {', '.join(missing)}.")
+    if path == "gnome" and "gnome-shell" not in missing:
+        version = gnome_version(run(["gnome-shell", "--version"], check=False,
+                                    capture_output=True).stdout)
+        if version is None or version < GNOME_MIN:
+            errors.append(f"GNOME {GNOME_MIN} or later is needed for its for-lease setting.")
+        if run(["/usr/bin/python3", "-c", "import gi"], check=False,
+               capture_output=True).returncode != 0:
+            errors.append("PyGObject is missing "
+                          "(python3-gi on Ubuntu, python3-gobject on Fedora).")
     if kiosk_unit_file() is None:
         errors.append(f"Edge Dash's {KIOSK_UNIT} was not found; install Edge Dash first.")
-    return errors, warnings
+    return errors, warnings, path
 
 
 def find_edge(connectors, active):
@@ -235,12 +283,13 @@ def systemd_quote(path):
     return f'"{text}"' if any(ch in text for ch in ' "\\\'') else text
 
 
-def dropin_text(connector, command, target=TARGET):
+def dropin_text(connector, command, target=TARGET, method="edid"):
     launcher = systemd_quote(target / "edge_device.py")
+    how = ("GNOME's for-lease setting" if method == "mutter" else "the EDID override")
     return f"""\
 # Written by edge_setup.py: run the Edge Dash kiosk on the Xeneon Edge as a
 # device, on a DRM lease inside cage. If the Edge turns up as an ordinary
-# monitor (EDID override not active), the launcher runs the original command.
+# monitor ({how} not active), the launcher runs the original command.
 # Undo with: {target / 'edge_setup.py'} uninstall
 [Unit]
 # While the Edge is unplugged the launcher waits rather than exiting, but a
@@ -249,9 +298,30 @@ StartLimitIntervalSec=0
 
 [Service]
 Environment=EDGE_CONNECTOR={connector}
+""" + (f"Environment=EDGE_METHOD={method}\n" if method != "edid" else "") + f"""\
 ExecStart=
 ExecStart=/usr/bin/python3 -I {launcher} kiosk -- {command}
 """
+
+
+def dropin_settings(text):
+    """The Environment= settings in a drop-in written by dropin_text()."""
+    settings = {}
+    for line in text.splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key == "Environment":
+            name, sep, val = value.partition("=")
+            if sep:
+                settings[name] = val
+    return settings
+
+
+def installed_method():
+    """"mutter" or "edid" for what install set up, None if nothing."""
+    try:
+        return dropin_settings(DROPIN.read_text()).get("EDGE_METHOD", "edid")
+    except OSError:
+        return None
 
 
 def lock_unit_text(target=TARGET):
@@ -297,18 +367,55 @@ def clear_kde_touch_switch_off(device):
             check=False)
 
 
+def gnome_for_lease(connector):
+    """Whether GNOME has connector set for lease; SetupError if it cannot say."""
+    try:
+        return edge_mutter.is_for_lease(edge_mutter.current_state(), connector) is True
+    except edge_mutter.MutterError as e:
+        raise SetupError(f"Cannot ask GNOME about its displays: {e}") from e
+
+
+def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
+    """Set connector for lease (on) or back in the layout, saved, and wait for
+    the user to keep it in GNOME's prompt.
+
+    GNOME asks whether to keep display settings that are saved, and puts
+    them back by itself if nobody answers. Kept, it writes monitors.xml.
+    """
+    before = MONITORS_XML.stat().st_mtime if MONITORS_XML.exists() else 0
+    try:
+        edge_mutter.set_for_lease(connector, on, persistent=True)
+    except edge_mutter.MutterError as e:
+        raise SetupError(f"GNOME did not take the display settings: {e}") from e
+    say("GNOME now asks whether to keep the display settings: choose Keep Changes.")
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        if gnome_for_lease(connector) != on:
+            raise SetupError("GNOME put the display settings back, so Keep Changes was not "
+                             "chosen. Run this again and choose Keep Changes.")
+        if MONITORS_XML.exists() and MONITORS_XML.stat().st_mtime > before:
+            return
+    # No new monitors.xml, but the setting has outlived GNOME's prompt.
+    say(f"note: {MONITORS_XML} did not change; check that the Edge stays as it is "
+        "after you log in again.")
+
+
 def install(dry_run, unsupported):
-    errors, warnings = preflight(unsupported)
+    errors, warnings, path = preflight(unsupported)
     for warning in warnings:
         say(f"warning: {warning}")
     if errors:
         raise SetupError("\n".join(errors))
+    gnome = path == "gnome"
 
     edge, already = find_edge(edge_hw.connectors(), edge_hw.active_override())
     connector, driver = edge["name"], edge["driver"]
+    if gnome:
+        already = gnome_for_lease(connector)
     if driver == "nvidia" and not unsupported:
-        raise SetupError("The Edge hangs off an NVIDIA GPU; the EDID override has not been "
-                         "tried with NVIDIA's driver.")
+        raise SetupError("The Edge hangs off an NVIDIA GPU; leasing from NVIDIA's driver "
+                         "has not been tried.")
     if driver not in DRIVERS_EXPECTED:
         say(f"warning: the Edge's GPU uses {driver}, which has not been tried.")
     elif driver not in DRIVERS_TRIED:
@@ -332,10 +439,18 @@ def install(dry_run, unsupported):
         f"copy the files to {TARGET} and build lease_shim.so there",
         f"write {DROPIN}, so {KIOSK_UNIT} runs on the Edge (connector {connector})",
         f"write and enable {LOCK_UNIT}",
-        "switch KDE's use of the touchscreen back on, if an older version switched it off",
-        f"with sudo: root-setup.sh install {connector} (EDID override, kernel argument, "
-        "initramfs, touch udev rule)",
     ]
+    if gnome:
+        plan += ["with sudo: root-setup.sh touch-install (the touch udev rule)"]
+        if not already:
+            plan += [f"set {connector} for lease in GNOME's display settings, saved "
+                     "(GNOME asks whether to keep them)"]
+        plan += [f"restart {KIOSK_UNIT}"]
+    else:
+        plan += ["switch KDE's use of the touchscreen back on, if an older version "
+                 "switched it off",
+                 f"with sudo: root-setup.sh install {connector} (EDID override, kernel "
+                 "argument, initramfs, touch udev rule)"]
     if dry_run:
         say("Dry run; install would:")
         for step in plan:
@@ -349,11 +464,22 @@ def install(dry_run, unsupported):
          str(TARGET / "lease_shim.c"), "-ldl"])
 
     DROPIN.parent.mkdir(parents=True, exist_ok=True)
-    DROPIN.write_text(dropin_text(connector, command))
+    DROPIN.write_text(dropin_text(connector, command, method="mutter" if gnome else "edid"))
     LOCK_UNIT.write_text(lock_unit_text())
     run(["systemctl", "--user", "daemon-reload"])
     run(["systemctl", "--user", "enable", LOCK_UNIT_NAME])
     run(["systemctl", "--user", "try-restart", LOCK_UNIT_NAME], check=False)
+
+    if gnome:
+        say("Now the touch rule; sudo asks for your password.")
+        run(["sudo", "bash", str(TARGET / "root-setup.sh"), "touch-install"])
+        if not already:
+            keep_gnome_setting(connector, True)
+        run(["systemctl", "--user", "restart", KIOSK_UNIT])
+        say()
+        say(f"Done. GNOME keeps {connector} out of the desktop and the dashboard runs on it; "
+            "no reboot needed.")
+        return 0
 
     # Older versions switched KDE's use of the touchscreen off, so touches
     # would not reach the desktop while cage ran. The shim's grab does that
@@ -376,8 +502,17 @@ def install(dry_run, unsupported):
 
 
 def uninstall():
+    method = installed_method()
+    settings = dropin_settings(DROPIN.read_text()) if method else {}
+    connector = settings.get("EDGE_CONNECTOR")
     run(["systemctl", "--user", "disable", "--now", LOCK_UNIT_NAME], check=False,
         capture_output=True)
+    if method == "mutter":
+        # The lease goes back before GNOME is asked to take the Edge into the
+        # layout again, at 100%.
+        run(["systemctl", "--user", "stop", KIOSK_UNIT], check=False)
+        if connector and gnome_for_lease(connector):
+            keep_gnome_setting(connector, False)
     for path in (LOCK_UNIT, DROPIN):
         path.unlink(missing_ok=True)
     try:
@@ -385,11 +520,16 @@ def uninstall():
     except OSError:
         pass
     run(["systemctl", "--user", "daemon-reload"])
-    for device in edge_hw.touch_devices():
-        clear_kde_touch_switch_off(device)
 
-    say("Now the root part; sudo asks for your password.")
-    run(["sudo", "bash", str(HERE / "root-setup.sh"), "uninstall"])
+    if method == "mutter":
+        say("Now the touch rule; sudo asks for your password.")
+        run(["sudo", "bash", str(HERE / "root-setup.sh"), "touch-uninstall"])
+        run(["systemctl", "--user", "start", KIOSK_UNIT], check=False)
+    else:
+        for device in edge_hw.touch_devices():
+            clear_kde_touch_switch_off(device)
+        say("Now the root part; sudo asks for your password.")
+        run(["sudo", "bash", str(HERE / "root-setup.sh"), "uninstall"])
 
     for name in (*FILES, "lease_shim.so"):
         (TARGET / name).unlink(missing_ok=True)
@@ -399,7 +539,10 @@ def uninstall():
     except OSError:
         pass
     say()
-    say("Removed. Reboot, and the Edge is an ordinary monitor again.")
+    if method == "mutter":
+        say("Removed. The Edge is an ordinary monitor again.")
+    else:
+        say("Removed. Reboot, and the Edge is an ordinary monitor again.")
     return 0
 
 
@@ -407,7 +550,10 @@ def status():
     def state(*args):
         return run(["systemctl", "--user", *args], check=False, capture_output=True).stdout.strip()
 
+    method = installed_method()
     active = edge_hw.active_override()
+    say(f"method:                {method or 'not installed'}"
+        + {"mutter": " (GNOME's for-lease setting)", "edid": " (EDID override)"}.get(method, ""))
     say(f"files in {TARGET}:     "
         + ("yes" if all((TARGET / n).exists() for n in FILES) else "no")
         + (", shim built" if (TARGET / "lease_shim.so").exists() else ", no shim"))
@@ -419,13 +565,22 @@ def status():
         if kde_touch_switched_off(device):
             say(f"KDE touch ({device['name']}): switched off by an older version; "
                 "install switches it back on")
+    try:
+        gnome_state = edge_mutter.current_state() if method == "mutter" else None
+    except edge_mutter.MutterError as e:
+        say(f"cannot ask GNOME: {e}")
+        gnome_state = None
     for c in edge_hw.connectors():
         if c["connected"]:
+            for_lease = (edge_mutter.is_for_lease(gnome_state, c["name"])
+                         if gnome_state else None)
             say(f"{c['name']:<22} {c['model'] or '?'}"
                 + (", non-desktop" if c["nondesktop"] else "")
-                + (", override active" if c["name"] == active else ""))
+                + (", override active" if c["name"] == active else "")
+                + (", set for lease in GNOME" if for_lease else ""))
     say("Root part (sudo asks for your password):")
-    return run(["sudo", "bash", str(HERE / "root-setup.sh"), "status"], check=False).returncode
+    return run(["sudo", "bash", str(HERE / "root-setup.sh"),
+                "touch-status" if method == "mutter" else "status"], check=False).returncode
 
 
 def main(argv):

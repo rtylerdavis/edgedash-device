@@ -480,6 +480,14 @@ def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
                              "chosen. Run this again and choose Keep Changes.")
         if MONITORS_XML.exists() and MONITORS_XML.stat().st_mtime > before:
             return
+    try:
+        saved = gnome_saved_for_lease(connector, edge_mutter.current_state())
+    except edge_mutter.MutterError:
+        saved = True        # cannot tell; the note below says what to check
+    if on and not saved:
+        # Set for lease before, unsaved: GNOME's undo looks like nothing.
+        raise SetupError("GNOME did not save the display settings, so Keep Changes was not "
+                         "chosen. Run this again and choose Keep Changes.")
     # No new monitors.xml, but the setting has outlived GNOME's prompt.
     say(f"note: {MONITORS_XML} did not change; check that the Edge stays as it is "
         "after you log in again.")
@@ -502,16 +510,17 @@ def install(dry_run, unsupported):
 
     edge, already = find_edge(edge_hw.connectors(), edge_hw.active_override())
     connector, driver = edge["name"], edge["driver"]
+    kept_out = already      # a device now, so confirmed at an earlier install
     if gnome:
         try:
+            kept_out = gnome_for_lease(connector)
             # Set for lease now is not enough: the launcher sets it again
             # unsaved after GNOME Settings dropped it, and then it is saved again.
-            already = gnome_for_lease(connector) and gnome_saved_for_lease(
-                connector, edge_mutter.current_state())
+            already = kept_out and gnome_saved_for_lease(connector, edge_mutter.current_state())
         except SetupError:
             if not dry_run:
                 raise
-            already = False         # PyGObject still to be installed
+            kept_out = already = False      # PyGObject still to be installed
     if driver == "nvidia" and not unsupported:
         raise SetupError("The Edge hangs off an NVIDIA GPU; leasing from NVIDIA's driver "
                          "has not been tried.")
@@ -528,6 +537,10 @@ def install(dry_run, unsupported):
 
     if already:
         say(f"The Edge on {connector} is already set up as a device; this updates the files.")
+    elif kept_out:
+        # Leased, it is no desktop screen to show the code on.
+        say(f"The Edge on {connector} is set for lease, but GNOME's saved display settings "
+            "no longer keep it so; this saves it again and updates the files.")
     else:
         say(f"Found a Xeneon Edge on {connector} ({driver}).")
         if not confirm(connector, kiosk_python(command)):

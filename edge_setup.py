@@ -4,6 +4,10 @@
     ./edge_setup.py install [--dry-run] [--unsupported]
     ./edge_setup.py uninstall
     ./edge_setup.py status
+    ./edge_setup.py update
+
+update copies a newer checkout's launcher over the installed one and
+restarts it, with no root part: after a git pull, for example.
 
 install finds the Edge by its EDID, shows a code full screen on it and asks
 for that code, so nothing changes until a person has seen which screen it
@@ -539,11 +543,7 @@ def install(dry_run, unsupported):
             say(f"  - {step}")
         return 0
 
-    TARGET.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
-        shutil.copy2(HERE / name, TARGET / name)
-    run(["gcc", "-shared", "-fPIC", "-O2", "-Wall", "-o", str(TARGET / "lease_shim.so"),
-         str(TARGET / "lease_shim.c"), "-ldl"])
+    copy_files()
 
     DROPIN.parent.mkdir(parents=True, exist_ok=True)
     DROPIN.write_text(dropin_text(connector, command, method="mutter" if gnome else "edid"))
@@ -678,6 +678,33 @@ def status():
     return run(["sudo", *part], check=False).returncode
 
 
+def copy_files():
+    """This checkout's files into TARGET, and the shim built there."""
+    TARGET.mkdir(parents=True, exist_ok=True)
+    for name in FILES:
+        shutil.copy2(HERE / name, TARGET / name)
+    run(["gcc", "-shared", "-fPIC", "-O2", "-Wall", "-o", str(TARGET / "lease_shim.so"),
+         str(TARGET / "lease_shim.c"), "-ldl"])
+
+
+def update():
+    """A newer checkout's files over the installed ones, and the kiosk and lock
+    watcher restarted on them. The drop-in and the root part stay as they are."""
+    if not DROPIN.exists() or not (TARGET / "edge_device.py").exists():
+        raise SetupError("Device mode is not installed here; run install.")
+    if HERE.resolve() == TARGET.resolve():
+        raise SetupError(f"Run update from a checkout, not from {TARGET}.")
+    copy_files()
+    LOCK_UNIT.write_text(lock_unit_text())
+    run(["systemctl", "--user", "daemon-reload"])
+    run(["systemctl", "--user", "restart", KIOSK_UNIT])
+    run(["systemctl", "--user", "try-restart", LOCK_UNIT_NAME], check=False)
+    say(f"Updated {TARGET} from {HERE} and restarted the kiosk. The root part (boot side, "
+        "touch rule) is as it was; if root-setup.sh or the touch rule changed, run "
+        "install again.")
+    return 0
+
+
 def main(argv):
     args = argv[1:]
     try:
@@ -687,6 +714,8 @@ def main(argv):
             return uninstall()
         if args == ["status"]:
             return status()
+        if args == ["update"]:
+            return update()
     except SetupError as e:
         say(str(e))
         return 1

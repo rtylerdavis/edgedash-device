@@ -16,6 +16,10 @@ As before:
 - Anything that needs sudo beyond the steps below goes to the user first.
 - Send the desktop session (`edgedash-device-4b`) a short note after each
   numbered step. Report problems as you find them, not at the end.
+- When the desktop session pushes a fix during the test, `git pull` and then
+  `./edge_setup.py update`. The drop-in runs the copy in
+  `~/.local/share/edge-device`, not the clone, and `update` refreshes it
+  without the root part.
 
 ## Edge Dash fixes to check
 

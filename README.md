@@ -198,6 +198,19 @@ Then reboot. The Edge is an ordinary monitor again. On GNOME there is no
 reboot: GNOME asks again whether to keep the display settings, with the Edge
 back in the layout at 100%.
 
+## Updating
+
+After a `git pull`, the installed launcher in `~/.local/share/edge-device`
+is still the old one. Copy the new one over it and restart the kiosk with:
+
+```bash
+./edge_setup.py update
+```
+
+It leaves the root part alone (the boot side and the touch rule), so it
+needs no sudo and no reboot. If `root-setup.sh` or the touch rule changed,
+run `install` again.
+
 ## Checking on it
 
 ```bash

@@ -28,6 +28,10 @@ answer most questions.
   Control on, find it with `ListAgents` and send it a short note after each
   numbered step. Report problems as you find them, not at the end. If it
   cannot be reached, carry on and keep notes in ~/edge-test/notes.md.
+- When the desktop session pushes a fix during the test, `git pull` and then
+  `./edge_setup.py update`. The drop-in runs the copy in
+  `~/.local/share/edge-device`, not the clone, and `update` refreshes it
+  without the root part.
 
 ## 0. Inventory (read only)
 

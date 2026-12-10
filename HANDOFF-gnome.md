@@ -14,6 +14,35 @@ As before:
 - Send the desktop session (`edgedash-device-4b`) a short note after each
   numbered step. Report problems as you find them, not at the end.
 
+## Edge Dash fixes to check
+
+Edge Dash itself comes from the test branch of the user's fork, which has
+six fixes for upstream PRs and issues. Install it from a clone, not from the
+release (if a release is installed, this re-renders its units to point at the
+clone):
+
+```bash
+git clone -b test/device-mode-round https://github.com/rtylerdavis/EdgeDisplayWidgets ~/Projects/EdgeDisplayWidgets-test
+~/Projects/EdgeDisplayWidgets-test/scripts/install.sh
+```
+
+Do this before device mode's own install, which reads the kiosk's command
+from Edge Dash's unit.
+
+On this machine (Qt 6.10, GNOME) four of the fixes apply. Report each as
+works or not, with the log line:
+- **Install check:** on a clean install without the `qml6-module-*` packages,
+  `install.sh` should stop and name them. Install them, run it again, and it
+  goes through. On a machine that already has them it just says "fits".
+- **Heartbeat strip:** the strip at the edge of the dashboard shows its clock
+  and connection dot. Before the fix it was empty on Qt 6.10.
+- **Window placement:** with Edge Dash as an ordinary window (before device
+  mode is installed, or after the uninstall), the kiosk lands full screen on
+  the Edge, not on the laptop's screen.
+- **Logout:** log out with `edge-dashboard.service` running (no need to stop
+  it any more), then in again. Apps should open at once. The journal should
+  show no `TransactionIsDestructive` and no portal timeouts.
+
 ## 0. Start clean
 
 - `git fetch && git checkout gnome && git pull` in ~/Projects/edgedash-device.

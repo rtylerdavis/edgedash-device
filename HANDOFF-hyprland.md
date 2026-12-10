@@ -17,6 +17,37 @@ As before:
 - Send the desktop session (`edgedash-device-4b`) a short note after each
   numbered step. Report problems as you find them, not at the end.
 
+## Edge Dash fixes to check
+
+Edge Dash itself comes from the test branch of the user's fork, which has
+six fixes for upstream PRs and issues. Install it from a clone, not from the
+release (if a release is installed, this re-renders its units to point at the
+clone):
+
+```bash
+git clone -b test/device-mode-round https://github.com/rtylerdavis/EdgeDisplayWidgets ~/Projects/EdgeDisplayWidgets-test
+~/Projects/EdgeDisplayWidgets-test/scripts/install.sh
+```
+
+Do this before device mode's own install, which reads the kiosk's command
+from Edge Dash's unit.
+
+On Arch, if Edge Dash came as a package, its units are system-wide; the
+clone's user units take precedence. Two of the fixes apply here:
+- **Laptop without the Edge:** with Edge Dash as an ordinary window (before
+  device mode is installed, or after the uninstall), unplug the Edge, reboot
+  and log in. The kiosk must not cover the laptop's screen; it waits in a
+  small window (`no output matching ... waiting in a window`). Plug the Edge
+  in: it goes full screen on the Edge.
+- **Window rule:** `install.sh` runs `scripts/window-rule.sh`. With
+  `hyprland.lua` it should write `~/.config/hypr/edge-dashboard.lua` and ask
+  for `require("edge-dashboard")` in `hyprland.lua`. Add that line, run
+  `hyprctl reload`, and check `hyprctl configerrors` is empty. Then
+  `systemctl --user restart edge-kiosk`: the kiosk window should not take the
+  focus from the window you were typing in.
+- Also note whether the heartbeat strip shows (Qt 6.12 here; the `goto` fix
+  is for 6.10).
+
 ## 0. Start clean
 
 - `git fetch && git checkout hyprland && git pull` in ~/Projects/edgedash-device.

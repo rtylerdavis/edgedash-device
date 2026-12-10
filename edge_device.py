@@ -57,6 +57,8 @@ NO_LOCK_SOURCE = 3
 # override not active, after a boot or because it was cleared), while waiting
 # for it and while cage runs on it. It is a read of sysfs, so it is cheap.
 DESKTOP_RECHECK_SECONDS = 5
+# How long cage gets to stop after SIGTERM before it is killed.
+CAGE_STOP_SECONDS = 10
 # How long the Edge may read as switched off under cage before the kiosk starts
 # again on a new lease (see edge_switched_off()).
 SWITCHED_OFF_SECONDS = 10
@@ -317,6 +319,23 @@ def blank(fd):
     log(f"switched {CONNECTOR} off")
 
 
+def stop_child(child, what):
+    """SIGTERM, and SIGKILL if child has not gone within CAGE_STOP_SECONDS.
+
+    cage was once seen to take longer than that once KWin had revoked the
+    lease (the Edge unplugged, the kiosk inside trying to reconnect, see
+    QT_WAYLAND_RECONNECT below); without a kill the launcher died of the
+    timeout.
+    """
+    child.terminate()
+    try:
+        child.wait(timeout=CAGE_STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        log(f"{what} did not stop within {CAGE_STOP_SECONDS} s; killing it")
+        child.kill()
+        child.wait()
+
+
 def run_on_lease(client, conn, cmd):
     lease, fd = client.lease(conn)
     path = card_path(fd)
@@ -335,26 +354,29 @@ def run_on_lease(client, conn, cmd):
         "WLR_DRM_DEVICES": path,
         "WLR_LIBINPUT_NO_DEVICES": "1",     # the touchscreen only powers up with a picture
     }
-    env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
+    # Not QT_WAYLAND_RECONNECT either, which Plasma sets for every app: inside
+    # cage the kiosk then tried to reconnect instead of exiting, cage waited
+    # for it, and the kiosk crashed once cage was killed. A new cage brings
+    # a new kiosk anyway.
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("WAYLAND_DISPLAY", "DISPLAY", "QT_WAYLAND_RECONNECT")}
     env.update(hidden)
     # The kiosk itself gets none of the above; cage sets its WAYLAND_DISPLAY.
     unset = [arg for key in hidden for arg in ("-u", key)]
     child = subprocess.Popen(["cage", "-d", "--", "env", *unset, *cmd], env=env, pass_fds=(fd,))
     # fd stays open here so the output can be switched off once cage is gone.
 
+    def stop_cage():
+        stop_child(child, "cage")
+
     def stop(signum, _frame):
-        child.terminate()
-        child.wait(timeout=10)
+        stop_cage()
         blank(fd)
         # SIGTERM is systemd stopping the unit, the lock watcher included: a
         # clean exit, or the unit would show as failed after every stop.
         sys.exit(0 if signum == signal.SIGTERM else 128 + signum)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-
-    def stop_cage():
-        child.terminate()
-        child.wait(timeout=10)
 
     pidfd = os.pidfd_open(child.pid)
     off_since = None

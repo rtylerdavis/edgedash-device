@@ -99,9 +99,9 @@ lock-watch is the installed unit now (`edge-lock-watch.service`).
 ## 3. Replug and login
 
 - **Unplug and replug:** the dashboard comes back by itself.
-- **Logout and login:** stop `edge-dashboard.service` first, so the portal race
-  doesn't slow the next session. At login the dashboard should come up on the
-  Edge by itself (GNOME offers DP-2 twice at startup; the launcher picks
+- **Logout and login:** with `edge-dashboard.service` running, as in the
+  Edge Dash logout check above (the test branch fixes the portal race). At
+  login the dashboard should come up on the Edge by itself (GNOME offers DP-2 twice at startup; the launcher picks
   card1). Note what the GDM greeter shows on the Edge.
 
 ## 4. Fallback

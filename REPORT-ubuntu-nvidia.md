@@ -109,3 +109,166 @@ Times are from the journal (short-precise) and a 0.1 to 0.2 s dpms poll.
 - /var/crash/_usr_bin_gnome-shell.1000.crash (untouched).
 - **Removed:** the drop-in, /usr/lib/firmware/edid/xeneon-edge-nondesktop.bin, /etc/udev/rules.d/71-xeneon-edge-touch.rules, both test rules (61-edge-test-mutter-ignore-nvidia, 61-edge-test-synth-hotplug; cleared by a reboot or reload), the live parameter (NUL), ~/edge-test/xeneon-edge-nondesktop.bin. idle-delay and lock-enabled are restored (300, true). The GNOME touchscreen mapping is unset (default).
 - The user confirmed after the last replug that the Edge is an ordinary monitor, with the dashboard on it.
+- ~/.config/monitors.xml did not exist before the for-lease test (section 10). The test created it, pinning both monitors at scale 1, and it was deleted at the user's request, so GNOME's defaults (the Edge at 1.25) return at the next login.
+
+## 10. Mutter's for-lease setting (no EDID override)
+Mutter (GNOME 48 and later, MR !4121) can offer an ordinary monitor for lease itself. ApplyMonitorsConfig takes the property "monitors-for-lease" a(ssss) (connector, vendor, product, serial), the monitor is left out of the logical monitors, and GetCurrentState reports "is-for-lease". This test drove it with ~/edge-test/forlease.py (appendix). The EDID override stayed cleared throughout, and the touch rule wasn't reinstalled.
+
+1. **Baseline** (kiosk stopped, Edge replugged): eDP-1 at (0,0) scale 1.0, DP-2 at (1920,0) scale 1.25, for lease False. wayland-info lists two lease devices, card2 and card1.
+2. **Temporary for-lease, mid-session** (`forlease.py lease DP-2`): applied with no replug. DP-2 leaves the layout (current mode None, connector "disabled") and the Edge goes dark while the laptop is fine (the user confirmed). edge_device.py check: **offered once**, `DP-2 (0000:00:02.0)` only, leased through /dev/dri/card1. 0 gnome-shell commit failures.
+3. **Kiosk on the lease**: a drop-in with EDGE_CONNECTOR=DP-2 and ExecStart through forlease_kiosk.py (it switches the launcher's desktop-output fallback off, since without an override the kernel's non_desktop flag is 0). The dashboard is on the Edge and the laptop is fine (the user confirmed). There were 0 gnome-shell commit failures over several minutes; the only gnome-shell warning was an unrelated meta_window_set_stack_position_no_sync assertion at startup. cage logged 10 EBUSY atomic commits on DP-2 in its first 5 s, as in the override runs.
+4. **Lock** with lock-watch: "screen locked or blanked: kiosk stopped", then "unlocked: kiosk started". The Edge goes dark and comes back (the user confirmed), with no commit failures.
+5. **Replug**: Mutter keeps DP-2 for lease. The kiosk logs "target display gone" and "the compositor revoked the lease", re-leases through card1, and the dashboard comes back on the Edge.
+6. **Persist** (`lease DP-2 --persist`): "applied and saved". ~/.config/monitors.xml, absent before, is written a few seconds later, holding `<forlease><connector>DP-2</connector></forlease>` plus the monitor spec.
+   - At the persistent apply, with cage holding the lease, Mutter logged one "Page flip failed: drmModeAtomicCommit: Invalid argument" with "Failed to post KMS update". The kiosk wasn't affected.
+   - Logout (with edge-dashboard.service stopped first, so the logout was clean): **GDM's greeter uses the Edge as an ordinary monitor** (grey background, lit) and **takes its touch**, which brought up the password prompt. The greeter has its own monitor config, so the user's for-lease setting doesn't apply there.
+   - Login: DP-2 for lease True from monitors.xml. The kiosk leased it through card1 by itself 3 s into the session, and the dashboard came up on the Edge right away. A check with the kiosk stopped briefly: **offered twice** at login, `['DP-2 (0000:01:00.0)', 'DP-2 (0000:00:02.0)']`, the same as the override at startup. d1e1152 picks card1.
+7. **Suspend** with lock-watch: "suspending: kiosk stopped" (launcher: "switched DP-2 off"), then "unlocked: kiosk started". **The Edge stays dark**, the same drop as with the override. The launcher logs "the compositor offers DP-2 only from another GPU". check: only `DP-2 (0000:01:00.0)` is offered; the card1 offer is gone. DP-2 is still for lease True.
+   - udev: 18 drm change events, none with HOTPLUG or CONNECTOR.
+   - Mutter logged one "Cursor update failed: drmModeAtomicCommit: Invalid argument" about 0.1 s after the launcher switched DP-2 off before the suspend.
+   - A replug restores it (HOTPLUG=1, CONNECTOR=535).
+8. **Re-apply after resume** (a second suspend, with the same drop): `forlease.py lease DP-2` re-applies the same temporary config (layout and for-lease list unchanged).
+   - Right after, check sees `['DP-2 (0000:01:00.0)', 'DP-2 (0000:00:02.0)']` and leases through card1. The kiosk then leased the Edge and placed the dashboard on it within a second of starting.
+   - **The card1 offer comes back with no replug and no root**, the Edge never lights up as a desktop monitor, and Mutter logged no error from the re-apply.
+   - So lock-watch could call ApplyMonitorsConfig (method 1, the current layout plus monitors-for-lease) on resume, before starting the kiosk, as a user-session workaround in for-lease mode.
+9. **Undo**: `unlease DP-2 --persist`. The forlease entry is gone from monitors.xml, the drop-in is removed, and edge-kiosk is restarted stock. The Edge is an ordinary monitor with the dashboard on it (the user confirmed).
+   - Every persistent apply (method 2) brings up GNOME's "Keep these display settings?" prompt, which reverts on its own if nobody answers. The unlease's prompt was followed by a flash of both screens, and the stock kiosk landed on eDP-1 again (the Main.qml bug) until it was restarted. An installer should either have the user confirm the prompt, or write monitors.xml and have the user log in again.
+
+How this fits Mutter's code (meta-drm-lease.c, identical in 50.1 and main): meta_drm_lease_manager_resume() only clears is_paused and never rescans, and meta_drm_lease_manager_get_connectors() ignores its device argument. At startup every lease device then gets every for-lease connector (the double offer). On pause the connector is removed from its own device (card1), but card2's stale copy stays, which is the card2-only offer after resume. A monitor config apply rebuilds the lists, which is why the re-apply helps. Neither the resume drop nor the double offer is in the Mutter tracker. The crash in section 6 matches open issue #3318.
+
+For the Edge Dash and launcher side: for-lease mode needs no EDID override, no firmware file, no kernel command line and no root at all. It does need a lasting answer for the desktop-output fallback, which forlease_kiosk.py only patches out for the test. It also needs the resume re-apply, and it leaves the GDM greeter showing the Edge as a monitor.
+
+## Appendix: forlease.py
+
+```python
+#!/usr/bin/python3
+"""Mark a monitor for lease through Mutter's DisplayConfig (GNOME 48 and later).
+
+  forlease.py show                      monitors and layout, no serial numbers
+  forlease.py lease DP-2 [--persist]    take DP-2 out of the layout, offer it for lease
+  forlease.py unlease DP-2 [--persist]  put DP-2 back in the layout, to the right
+
+Without --persist the change is temporary (method 1): it is not written to
+~/.config/monitors.xml. A monitor's serial number is used in the request but
+never printed.
+"""
+
+import sys
+
+from gi.repository import Gio, GLib
+
+METHOD_VERIFY, METHOD_TEMPORARY, METHOD_PERSISTENT = 0, 1, 2
+
+
+def proxy():
+    return Gio.DBusProxy.new_for_bus_sync(
+        Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, None,
+        "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
+        "org.gnome.Mutter.DisplayConfig", None)
+
+
+def state(p):
+    serial, monitors, logical, props = p.call_sync(
+        "GetCurrentState", None, Gio.DBusCallFlags.NONE, -1, None).unpack()
+    return serial, monitors, logical, props
+
+
+def current_mode(monitor):
+    for mode in monitor[1]:
+        if mode[6].get("is-current"):
+            return mode
+    return None
+
+
+def preferred_mode(monitor):
+    for mode in monitor[1]:
+        if mode[6].get("is-preferred"):
+            return mode
+    return monitor[1][0]
+
+
+def show(p):
+    serial, monitors, logical, props = state(p)
+    print(f"layout-mode {props.get('layout-mode')}, config serial {serial}")
+    for spec, modes, mprops in monitors:
+        mode = current_mode((spec, modes, mprops))
+        print(f"monitor {spec[0]}: {spec[1]} {spec[2]}, for lease "
+              f"{bool(mprops.get('is-for-lease'))}, current mode "
+              f"{mode[0] if mode else None}")
+    for x, y, scale, transform, primary, specs, _ in logical:
+        print(f"logical ({x},{y}) scale {scale} transform {transform} "
+              f"primary {primary}: {[s[0] for s in specs]}")
+
+
+def apply(p, logical_monitors, for_lease, persist):
+    serial = state(p)[0]
+    props = {"monitors-for-lease": GLib.Variant("a(ssss)", for_lease)}
+    for method in (METHOD_VERIFY, METHOD_PERSISTENT if persist else METHOD_TEMPORARY):
+        p.call_sync("ApplyMonitorsConfig",
+                    GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})",
+                                 (serial, method, logical_monitors, props)),
+                    Gio.DBusCallFlags.NONE, -1, None)
+    print("applied" + (" and saved" if persist else " (temporary)"))
+
+
+def layout_without(p, connector):
+    """The current layout as ApplyMonitorsConfig wants it, minus connector."""
+    serial, monitors, logical, _ = state(p)
+    by_name = {m[0][0]: m for m in monitors}
+    out = []
+    for x, y, scale, transform, primary, specs, _ in logical:
+        entries = []
+        for spec in specs:
+            if spec[0] == connector:
+                continue
+            mode = current_mode(by_name[spec[0]])
+            entries.append((spec[0], mode[0], {}))
+        if entries:
+            out.append((x, y, scale, transform, primary, entries))
+    if out and not any(lm[4] for lm in out):
+        out[0] = out[0][:4] + (True,) + out[0][5:]
+    return out, by_name
+
+
+def lease(p, connector, persist):
+    logical, by_name = layout_without(p, connector)
+    if connector not in by_name:
+        sys.exit(f"{connector} is not connected (or not known to GNOME)")
+    spec = tuple(by_name[connector][0])
+    apply(p, logical, [spec], persist)
+
+
+def unlease(p, connector, persist):
+    logical, by_name = layout_without(p, connector)
+    if connector not in by_name:
+        sys.exit(f"{connector} is not connected (or not known to GNOME)")
+    # In the logical layout mode (1) positions are in scaled pixels; in the
+    # physical one (2) in device pixels.
+    logical_mode = state(p)[3].get("layout-mode", 1) == 1
+    right = 0
+    for x, y, scale, transform, primary, entries in logical:
+        mode = next(m for m in by_name[entries[0][0]][1] if m[0] == entries[0][1])
+        width = mode[2] if transform in (1, 3, 5, 7) else mode[1]
+        right = max(right, x + (round(width / scale) if logical_mode else width))
+    mode = preferred_mode(by_name[connector])
+    logical.append((right, 0, 1.0, 0, False, [(connector, mode[0], {})]))
+    apply(p, logical, [], persist)
+
+
+def main(argv):
+    p = proxy()
+    if argv[1:] == ["show"]:
+        show(p)
+        return 0
+    if len(argv) >= 3 and argv[1] in ("lease", "unlease"):
+        persist = "--persist" in argv[3:]
+        (lease if argv[1] == "lease" else unlease)(p, argv[2], persist)
+        show(p)
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
+```

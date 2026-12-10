@@ -1,7 +1,7 @@
 # Handoff: test the GNOME install on the Ubuntu laptop
 
 For the Claude session on the Ubuntu 26.04 laptop (GNOME 50.1, the Edge on
-DP-2, Intel i915), which ran HANDOFF-ubuntu-nvidia.md. The `gnome` branch
+DP-2, Intel i915), which ran HANDOFF-ubuntu-nvidia.md. The `hyprland` branch
 now installs device mode on GNOME with GNOME's own for-lease setting (as in
 section 10 of REPORT-ubuntu-nvidia.md), with no EDID override and no boot
 changes. This checks the real install, end to end.
@@ -45,7 +45,9 @@ works or not, with the log line:
 
 ## 0. Start clean
 
-- `git fetch && git checkout gnome && git pull` in ~/Projects/edgedash-device.
+- `git fetch && git checkout hyprland && git pull` in ~/Projects/edgedash-device.
+  The `hyprland` branch has the GNOME code too, plus the installer's package
+  prompt.
 - Nothing from the earlier tests should be left over. Check:
   - no drop-in in `~/.config/systemd/user/edge-kiosk.service.d/`;
   - no `/etc/udev/rules.d/71-xeneon-edge-touch.rules`;

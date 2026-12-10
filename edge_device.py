@@ -89,7 +89,7 @@ class LeaseClient:
         self.next_id = 2
         self.types = {1: "wl_display"}
         self.done_callbacks = set()
-        self.devices = set()
+        self.devices = {}       # object id -> the GPU's sysfs device, or None
         self.connectors = {}    # object id -> {"device", "name", "description", "withdrawn"}
         self.leases = {}        # object id -> {"fd", "finished"}
         self.registry = self.new_id("wl_registry")
@@ -162,10 +162,12 @@ class LeaseClient:
                 dev = self.new_id("wp_drm_lease_device_v1")
                 self.send(self.registry, 0, struct.pack("I", name)
                           + self.string("wp_drm_lease_device_v1") + struct.pack("II", 1, dev))
-                self.devices.add(dev)
+                self.devices[dev] = None
         elif kind == "wp_drm_lease_device_v1":
-            if op == 0:                                       # drm_fd, read-only, not needed
-                os.close(self.fds.pop(0))
+            if op == 0:                                       # drm_fd: which GPU it is
+                fd = self.fds.pop(0)
+                self.devices[obj] = gpu_of_fd(fd)
+                os.close(fd)
             elif op == 1:                                     # connector, server-allocated id
                 (cid,) = struct.unpack_from("I", p)
                 self.types[cid] = "wp_drm_lease_connector_v1"
@@ -185,9 +187,20 @@ class LeaseClient:
             elif op == 1:                                     # finished
                 self.leases[obj]["finished"] = True
 
-    def find(self, name):
+    def find(self, name, gpu=None):
+        """The offered connector called name, or None.
+
+        Connector names are unique only within a GPU, and after a crash
+        GNOME's compositor was seen offering the Edge's connector on the
+        other GPU's lease device too, where leasing it fails
+        (REPORT-ubuntu-nvidia.md). Given gpu (see gpu_of_card()), an offer
+        from a device known to be another GPU does not count.
+        """
         for cid, info in self.connectors.items():
-            if info.get("name") == name and not info["withdrawn"]:
+            if info.get("name") != name or info["withdrawn"]:
+                continue
+            offered_by = self.devices.get(info["device"])
+            if gpu is None or offered_by is None or offered_by == gpu:
                 return cid
         return None
 
@@ -207,6 +220,31 @@ class LeaseClient:
 
 
 # -- running on the lease ----------------------------------------------------
+
+def gpu_of_fd(fd):
+    """The sysfs device of the GPU a DRM fd is open on, or None."""
+    try:
+        st = os.fstat(fd)
+        return os.path.realpath(
+            f"/sys/dev/char/{os.major(st.st_rdev)}:{os.minor(st.st_rdev)}/device")
+    except OSError:
+        return None
+
+
+def gpu_of_card(card, root=edge_hw.SYSFS_DRM):
+    """The sysfs device of a card (card1), comparable with gpu_of_fd()."""
+    return os.path.realpath(os.path.join(root, card, "device")) if card else None
+
+
+def edge_card(name, connectors=None):
+    """The card (card1) with the Edge on its connector called name, or None."""
+    if connectors is None:
+        connectors = edge_hw.connectors()
+    for c in connectors:
+        if c["name"] == name and c["connected"] and c["edge"]:
+            return c["card"]
+    return None
+
 
 def card_path(fd):
     st = os.fstat(fd)
@@ -377,7 +415,7 @@ def kiosk(cmd):
             os.execvp(cmd[0], cmd)
         if client is None:
             client = LeaseClient()
-        conn = client.find(CONNECTOR)
+        conn = client.find(CONNECTOR, gpu_of_card(edge_card(CONNECTOR)))
         if conn is not None:
             return run_on_lease(client, conn, cmd)
         if not waiting_logged:
@@ -391,9 +429,10 @@ def check():
         log("no connector set (EDGE_CONNECTOR, or an active EDID override)")
         return 1
     client = LeaseClient()
-    offered = [i.get("name") for i in client.connectors.values() if not i["withdrawn"]]
+    offered = [f"{i.get('name')} ({os.path.basename(client.devices[i['device']] or '?')})"
+               for i in client.connectors.values() if not i["withdrawn"]]
     log(f"offered for leasing: {offered or 'nothing'}")
-    conn = client.find(CONNECTOR)
+    conn = client.find(CONNECTOR, gpu_of_card(edge_card(CONNECTOR)))
     if conn is None:
         log(f"desktop output: {edge_is_desktop_output()}")
         return 1

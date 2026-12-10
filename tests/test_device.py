@@ -57,5 +57,34 @@ class SwitchedOff(unittest.TestCase):
         self.assertFalse(dev.edge_switched_off("DP-2", [conn("DP-21", dpms="Off")]))
 
 
+class WhichGpu(unittest.TestCase):
+    def offers(self, *offers):
+        """A LeaseClient with these (name, gpu) offers, without a compositor."""
+        client = object.__new__(dev.LeaseClient)
+        client.devices, client.connectors = {}, {}
+        for n, (name, gpu) in enumerate(offers):
+            client.devices[100 + n] = gpu
+            client.connectors[200 + n] = {"device": 100 + n, "name": name, "withdrawn": False}
+        return client
+
+    def test_the_edge_card(self):
+        connectors = [dict(conn("DP-2"), card="card2"),
+                      dict(conn("DP-2", edge=True, nondesktop=True), card="card1")]
+        self.assertEqual(dev.edge_card("DP-2", connectors), "card1")
+        self.assertIsNone(dev.edge_card("DP-1", connectors))
+
+    def test_the_other_gpus_offer_does_not_count(self):
+        # After GNOME's crash it offered DP-2 on the NVIDIA card's device first.
+        client = self.offers(("DP-2", "/sys/nvidia"), ("DP-2", "/sys/intel"))
+        self.assertEqual(client.find("DP-2", "/sys/intel"), 201)
+        self.assertIsNone(client.find("DP-2", "/sys/amd"))
+
+    def test_without_a_gpu_to_go_by_the_name_decides(self):
+        client = self.offers(("DP-1", "/sys/intel"), ("DP-2", None))
+        self.assertEqual(client.find("DP-2"), 201)
+        self.assertEqual(client.find("DP-2", "/sys/intel"), 201)   # device unknown
+        self.assertEqual(client.find("DP-1"), 200)
+
+
 if __name__ == "__main__":
     unittest.main()

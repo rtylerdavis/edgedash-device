@@ -558,6 +558,9 @@ def install(dry_run, unsupported):
         if not already:
             keep_gnome_setting(connector, True)
         run(["systemctl", "--user", "restart", KIOSK_UNIT])
+        # With no reboot to come, the lock watcher would otherwise wait for
+        # the next login.
+        run(["systemctl", "--user", "restart", LOCK_UNIT_NAME])
         say()
         say(f"Done. GNOME keeps {connector} out of the desktop and the dashboard runs on it; "
             "no reboot needed.")
@@ -661,13 +664,18 @@ def status():
         if c["connected"]:
             for_lease = (edge_mutter.is_for_lease(gnome_state, c["name"])
                          if gnome_state else None)
-            say(f"{c['name']:<22} {c['model'] or '?'}"
+            say(f"{c['name']:<22} {c['model'] or '(no model name in its EDID)'}"
                 + (", non-desktop" if c["nondesktop"] else "")
                 + (", override active" if c["name"] == active else "")
                 + (", set for lease in GNOME" if for_lease else ""))
+    part = ["bash", str(HERE / "root-setup.sh"), "touch-status" if method == "mutter" else "status"]
+    if not sys.stdin.isatty() and run(["sudo", "-n", "true"], check=False,
+                                      capture_output=True).returncode != 0:
+        say("Root part: sudo needs a terminal to ask for the password. In one, run:")
+        say("  sudo " + " ".join(shlex.quote(a) for a in part))
+        return 0
     say("Root part (sudo asks for your password):")
-    return run(["sudo", "bash", str(HERE / "root-setup.sh"),
-                "touch-status" if method == "mutter" else "status"], check=False).returncode
+    return run(["sudo", *part], check=False).returncode
 
 
 def main(argv):

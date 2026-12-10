@@ -448,6 +448,17 @@ def gnome_for_lease(connector):
         raise SetupError(f"Cannot ask GNOME about its displays: {e}") from e
 
 
+def gnome_saved_for_lease(connector, state):
+    """Whether monitors.xml keeps connector for lease for the monitors GNOME
+    has now. Saving a change in GNOME Settings drops it, and the launcher's
+    restore is not saved."""
+    try:
+        text = MONITORS_XML.read_text()
+    except OSError:
+        return False
+    return edge_mutter.saved_for_lease(text, connector, [m[0][0] for m in state[1]])
+
+
 def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
     """Set connector for lease (on) or back in the layout, saved, and wait for
     the user to keep it in GNOME's prompt.
@@ -493,7 +504,10 @@ def install(dry_run, unsupported):
     connector, driver = edge["name"], edge["driver"]
     if gnome:
         try:
-            already = gnome_for_lease(connector)
+            # Set for lease now is not enough: the launcher sets it again
+            # unsaved after GNOME Settings dropped it, and then it is saved again.
+            already = gnome_for_lease(connector) and gnome_saved_for_lease(
+                connector, edge_mutter.current_state())
         except SetupError:
             if not dry_run:
                 raise
@@ -668,6 +682,15 @@ def status():
                 + (", non-desktop" if c["nondesktop"] else "")
                 + (", override active" if c["name"] == active else "")
                 + (", set for lease in GNOME" if for_lease else ""))
+            if gnome_state and c["edge"]:
+                if edge_mutter.switched_off(gnome_state, c["name"]):
+                    say(f"  GNOME has {c['name']} switched off, not set for lease (saving a "
+                        "change in Settings > Displays does that); the launcher sets it "
+                        "for lease again")
+                if for_lease is not None and not gnome_saved_for_lease(c["name"], gnome_state):
+                    say(f"  {MONITORS_XML} does not keep {c['name']} for lease, so it is "
+                        "lost at the next login until the launcher sets it again; "
+                        "./edge_setup.py install saves it")
     part = ["bash", str(HERE / "root-setup.sh"), "touch-status" if method == "mutter" else "status"]
     if not sys.stdin.isatty() and run(["sudo", "-n", "true"], check=False,
                                       capture_output=True).returncode != 0:

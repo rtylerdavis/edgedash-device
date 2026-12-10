@@ -101,6 +101,11 @@ CAGE_STOP_SECONDS = 10
 # How long the Edge may read as switched off under cage before the kiosk starts
 # again on a new lease (see edge_switched_off()).
 SWITCHED_OFF_SECONDS = 10
+# How long GNOME must keep the Edge switched off before the launcher sets it
+# for lease again. Saving in GNOME Settings brings up GNOME's "Keep these
+# display settings?" prompt, which puts the old settings back by itself after
+# 20 s; a config applied before it is answered could be kept or undone with it.
+RESTORE_SETTLE_SECONDS = 25
 # How long to wait before asking again when the compositor offers the Edge and
 # then refuses to lease it: GNOME just after a replug, while it still sets the
 # output up.
@@ -325,26 +330,66 @@ def how_kept_out(on):
 _mutter_error = None
 
 
-def mutter_says(question, connectors):
-    """GNOME's answer to question(state, connector) for any plugged-in Edge.
+def mutter_which(question, connectors):
+    """The first plugged-in Edge's connector for which GNOME answers
+    question(state, connector) with yes, or None.
 
     With METHOD "mutter" the kernel's flag stays off, so whether the Edge is
-    a monitor or set for lease is GNOME's to say. False when it cannot be
+    a monitor or set for lease is GNOME's to say. None when it cannot be
     asked; that is logged once.
     """
     global _mutter_error
     names = [c["name"] for c in connectors if c["connected"] and c["edge"]]
     if not names:
-        return False
+        return None
     try:
         state = edge_mutter.current_state()
     except edge_mutter.MutterError as e:
         if str(e) != _mutter_error:
             log(f"cannot ask GNOME about the Edge: {e}")
             _mutter_error = str(e)
-        return False
+        return None
     _mutter_error = None
-    return any(question(state, name) for name in names)
+    return next((name for name in names if question(state, name)), None)
+
+
+def mutter_says(question, connectors):
+    return mutter_which(question, connectors) is not None
+
+
+def edge_switched_off_in_gnome(connectors=None):
+    """With METHOD "mutter", the connector of an Edge GNOME neither shows nor
+    offers for lease, as a change in Settings > Displays leaves it."""
+    if METHOD != "mutter":
+        return None
+    if connectors is None:
+        connectors = edge_hw.connectors()
+    return mutter_which(edge_mutter.switched_off, connectors)
+
+
+def restore_for_lease():
+    """Set an Edge that GNOME has switched off for lease again, not saved.
+
+    Saving any change in GNOME Settings > Displays drops the for-lease
+    setting and saves the Edge as switched off. Device mode is what was
+    installed, and the Edge as a monitor would be in the layout, so it is
+    set for lease again; install saves it again.
+    """
+    off = edge_switched_off_in_gnome()
+    if off is None:
+        return False
+    log(f"GNOME has {off} switched off and not set for lease; waiting "
+        f"{RESTORE_SETTLE_SECONDS} s for its Keep Changes prompt to be over")
+    time.sleep(RESTORE_SETTLE_SECONDS)
+    if edge_switched_off_in_gnome() != off:
+        return False
+    log(f"{off} is still switched off, as saving a change in GNOME Settings > Displays "
+        "leaves it; setting it for lease again, not saved (./edge_setup.py install saves it)")
+    try:
+        edge_mutter.set_for_lease(off, True)
+    except edge_mutter.MutterError as e:
+        log(f"could not set {off} for lease: {e}")
+    return True
 
 
 DRM_IOCTL_MODE_GETRESOURCES = 0xC04064A0
@@ -545,6 +590,7 @@ def kiosk(cmd):
     client = None
     waiting = None
     reapplied = None
+    restored = None
     while True:
         # Before every look at what is offered for leasing, so the kiosk never
         # takes a lease on an Edge the desktop already uses as a monitor.
@@ -577,6 +623,12 @@ def kiosk(cmd):
                 client = None
                 time.sleep(LEASE_RETRY_SECONDS)
                 continue
+        if METHOD == "mutter" and (
+                restored is None or time.monotonic() - restored >= REAPPLY_SECONDS) and (
+                restore_for_lease()):
+            # The restore is an apply too; no second one right behind it.
+            restored = reapplied = time.monotonic()
+            continue
         if METHOD == "mutter" and (
                 reapplied is None or time.monotonic() - reapplied >= REAPPLY_SECONDS) and (
                 edge_is_device()):

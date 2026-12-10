@@ -275,6 +275,18 @@ back when they end.
 - After a suspend GNOME stops offering the Edge for leasing (a GNOME bug).
   The launcher applies GNOME's display settings again, which brings it back
   within a few seconds.
+- **Saving any change in GNOME Settings > Displays drops the for-lease
+  setting.** Settings shows the Edge as disabled and saves it that way, so
+  device mode would end, with the Edge frozen on its last picture. The
+  launcher notices and sets the Edge for lease again, not saved, once
+  GNOME's Keep Changes prompt is over, so the dashboard is back about half a
+  minute after the change. It does so again at each login.
+  `./edge_setup.py status` says when the saved settings have lost it, and
+  `./edge_setup.py install` saves it again (choose Keep Changes).
+- On GNOME, taking the Edge out of the lease without saving it, while the
+  dashboard runs on it, leaves GNOME unable to draw on the Edge until it is
+  replugged (a GNOME bug). The installer's uninstall stops the dashboard
+  first, so it does not run into this.
 - After the Edge moves in or out of the desktop (first setup, fallback,
   replugging while the override is off), Plasma can keep a stale screen edge
   and push notification popups half off the screen. Restarting Plasma

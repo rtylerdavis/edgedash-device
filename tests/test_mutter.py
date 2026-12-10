@@ -67,6 +67,41 @@ class Layouts(unittest.TestCase):
             mutter.layout_with(state(False, True, scale=1.25, layout_mode=2), "DP-2")[-1][0], 1920)
 
 
+SAVED = """<monitors version="2">
+  <configuration>
+    <logicalmonitor><x>0</x><y>0</y><primary>yes</primary>
+      <monitor><monitorspec><connector>eDP-1</connector></monitorspec></monitor>
+    </logicalmonitor>
+    <forlease><monitorspec><connector>DP-2</connector></monitorspec></forlease>
+  </configuration>
+  <configuration>
+    <logicalmonitor><x>0</x><y>0</y><primary>yes</primary>
+      <monitor><monitorspec><connector>eDP-1</connector></monitorspec></monitor>
+    </logicalmonitor>
+    <disabled><monitorspec><connector>HDMI-1</connector></monitorspec></disabled>
+  </configuration>
+</monitors>"""
+
+
+class SwitchedOff(unittest.TestCase):
+    def test_what_settings_leaves(self):
+        # GNOME Settings saved a change: the Edge neither in the layout nor for lease.
+        self.assertTrue(mutter.switched_off(state(False, False), "DP-2"))
+        self.assertFalse(mutter.switched_off(state(False, True), "DP-2"))
+        self.assertFalse(mutter.switched_off(state(), "DP-2"))
+        self.assertFalse(mutter.switched_off(state(), "HDMI-A-1"))   # unknown
+
+    def test_saved_for_lease_in_the_configuration_for_these_monitors(self):
+        self.assertTrue(mutter.saved_for_lease(SAVED, "DP-2", ["eDP-1", "DP-2"]))
+        # Another set of monitors has its own configuration.
+        self.assertFalse(mutter.saved_for_lease(SAVED, "DP-2", ["eDP-1", "DP-2", "HDMI-1"]))
+        saved_by_settings = SAVED.replace(
+            "<forlease><monitorspec><connector>DP-2</connector></monitorspec></forlease>",
+            "<disabled><monitorspec><connector>DP-2</connector></monitorspec></disabled>")
+        self.assertFalse(mutter.saved_for_lease(saved_by_settings, "DP-2", ["eDP-1", "DP-2"]))
+        self.assertFalse(mutter.saved_for_lease("not xml", "DP-2", ["eDP-1", "DP-2"]))
+
+
 class LauncherAsksGnome(unittest.TestCase):
     EDGE_PLUGGED = [{"name": "eDP-1", "connected": True, "edge": False, "nondesktop": False},
                     {"name": "DP-2", "connected": True, "edge": True, "nondesktop": False}]
@@ -96,6 +131,27 @@ class LauncherAsksGnome(unittest.TestCase):
         unplugged = [dict(c, connected=c["name"] != "DP-2") for c in self.EDGE_PLUGGED]
         self.assertFalse(dev.edge_is_device(unplugged))
         self.assertFalse(dev.edge_is_desktop_output(unplugged))
+
+    def test_switched_off_by_settings_is_set_for_lease_again(self):
+        applied = []
+        self.addCleanup(setattr, dev.edge_mutter, "set_for_lease", dev.edge_mutter.set_for_lease)
+        self.addCleanup(setattr, dev, "RESTORE_SETTLE_SECONDS", dev.RESTORE_SETTLE_SECONDS)
+        dev.RESTORE_SETTLE_SECONDS = 0
+        dev.edge_mutter.set_for_lease = lambda c, on, persistent=False: applied.append(
+            (c, on, persistent))
+        self.answer(state(False, False))
+        self.assertFalse(dev.edge_is_desktop_output(self.EDGE_PLUGGED))
+        self.assertFalse(dev.edge_is_device(self.EDGE_PLUGGED))
+        self.assertEqual(dev.edge_switched_off_in_gnome(self.EDGE_PLUGGED), "DP-2")
+        self.addCleanup(setattr, dev.edge_hw, "connectors", dev.edge_hw.connectors)
+        dev.edge_hw.connectors = lambda: self.EDGE_PLUGGED
+        self.assertTrue(dev.restore_for_lease())
+        self.assertEqual(applied, [("DP-2", True, False)])      # not saved
+        # As a monitor, or set for lease, it is left alone.
+        for s in (state(), state(False, True)):
+            self.answer(s)
+            self.assertFalse(dev.restore_for_lease())
+        self.assertEqual(len(applied), 1)
 
     def test_gnome_not_answering_is_neither_and_said_once(self):
         def fail():

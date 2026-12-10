@@ -12,6 +12,8 @@ that talk to Mutter import PyGObject when called, so the rest of the
 launcher runs without it.
 """
 
+from xml.etree import ElementTree
+
 DEST = "org.gnome.Mutter.DisplayConfig"
 PATH = "/org/gnome/Mutter/DisplayConfig"
 METHOD_VERIFY, METHOD_TEMPORARY, METHOD_PERSISTENT = 0, 1, 2
@@ -46,6 +48,31 @@ def is_for_lease(state, connector):
 
 def in_layout(state, connector):
     return any(spec[0] == connector for lm in state[2] for spec in lm[5])
+
+
+def switched_off(state, connector):
+    """A monitor GNOME knows but neither shows nor offers for lease.
+
+    What GNOME Settings (50) leaves of a for-lease monitor: it shows it as
+    disabled, and saving any display change saves it so, without the
+    for-lease setting it does not know about.
+    """
+    return is_for_lease(state, connector) is False and not in_layout(state, connector)
+
+
+def saved_for_lease(xml_text, connector, connectors):
+    """Whether monitors.xml keeps connector for lease in its configuration for
+    this set of connectors; GNOME saves one configuration per set of monitors."""
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except ElementTree.ParseError:
+        return False
+    for config in root.iter("configuration"):
+        if {c.text for c in config.iter("connector")} != set(connectors):
+            continue
+        if any(c.text == connector for f in config.iter("forlease") for c in f.iter("connector")):
+            return True
+    return False
 
 
 def for_lease_specs(state):

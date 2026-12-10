@@ -47,6 +47,12 @@ lock-watch is the installed unit now (`edge-lock-watch.service`).
 - **Lock and unlock:** the Edge goes dark and comes back.
 - **Idle blank:** set idle-delay to 60 and lock-enabled to false, then restore
   both. The Edge goes dark with the laptop and comes back.
+- **The dashboard's own lock screen:** if Edge Dash's `lock_screen` setting
+  is on (ask the user), the kiosk keeps running through a lock. GNOME then
+  switches every screen off about a second after the lock, the Edge
+  included, and only the 10 s switched-off restart brings it back. Expected:
+  the Edge dark for about 10 to 12 s, then the dashboard's lock screen.
+  Note the gap, and whether GNOME switches it off again while locked.
 - **Suspend and wake:** after the unlock the kiosk log should show
   `GNOME has DP-2 set for lease but does not offer it; applying its display
   settings again`, then the lease, with the dashboard back within a few

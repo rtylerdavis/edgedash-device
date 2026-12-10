@@ -45,11 +45,12 @@ try one, an issue with what happened is very welcome.
    only, points cage's device open at the lease and hides the non-desktop
    flag, which cage would otherwise honour by refusing to draw.
 4. **Touch.** A udev rule lets your user read the Edge's touchscreen, so cage
-   reads it directly, and KDE's own use of it is switched off so touches do
-   not move the desktop cursor. The shim refuses cage every other input
-   device, even ones your user may open (members of the `input` group may
-   open all of them), so the dashboard never gets the keyboard or the
-   touchpad.
+   reads it directly. The shim takes the touchscreen for cage alone (an
+   exclusive grab), so touches on the dashboard never reach the desktop, and
+   KDE's own use of it is switched off as well. The shim refuses cage every
+   other input device, even ones your user may open (members of the `input`
+   group may open all of them), so the dashboard never gets the keyboard or
+   the touchpad.
 5. **Locking.** The desktop's lock screen cannot cover a leased output, so a
    small watcher stops the kiosk when the session locks (the Edge goes dark)
    and starts it on unlock. It learns of locks from Hyprland's lock

@@ -23,17 +23,26 @@
  *    every input device is refused. The test looks at the device that was
  *    opened, not at the path, so links and relative paths cannot get past it.
  *
+ * 4. The touchscreen that cage may open is grabbed (EVIOCGRAB), so its
+ *    events go to cage alone and the desktop, which keeps the device open
+ *    too, gets none. GNOME has no setting that stops it using a
+ *    touchscreen, and without the grab taps on the dashboard also click the
+ *    laptop's windows. The kernel drops the grab when cage closes the device
+ *    or exits, so the desktop has the touchscreen again once the kiosk stops.
+ *
  * Build: gcc -shared -fPIC -O2 -Wall -o lease_shim.so lease_shim.c -ldl
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
@@ -112,14 +121,20 @@ static int is_edge_touchscreen(unsigned int minor)
 	return strncmp(udev, want, strlen(want)) == 0 || strstr(udev, "\nE:ID_INPUT_TOUCHSCREEN=1\n");
 }
 
-/* fd, unless it is an input device other than the Edge's touchscreen. */
+/* fd, unless it is an input device other than the Edge's touchscreen, which
+ * is grabbed. A failed grab keeps the device: touch still works on the
+ * dashboard, and the log says why the desktop may see the touches too. */
 static int guard_input(int fd)
 {
 	struct stat st;
 	if (fd < 0 || fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode) || major(st.st_rdev) != INPUT_MAJOR)
 		return fd;
-	if (is_edge_touchscreen(minor(st.st_rdev)))
+	if (is_edge_touchscreen(minor(st.st_rdev))) {
+		if (ioctl(fd, EVIOCGRAB, 1) != 0)
+			fprintf(stderr, "lease_shim: could not grab the Edge's touchscreen (%s); "
+				"the desktop may get its touches too\n", strerror(errno));
 		return fd;
+	}
 	close(fd);
 	errno = EACCES;
 	return -1;

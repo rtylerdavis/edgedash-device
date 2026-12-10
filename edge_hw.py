@@ -147,6 +147,7 @@ def connectors(root=SYSFS_DRM):
         driver = os.path.basename(os.path.realpath(os.path.join(root, card, "device", "driver")))
         item = {"name": name, "card": card, "driver": driver,
                 "connected": _read(os.path.join(path, "status")).strip() == "connected",
+                "dpms": _read(os.path.join(path, "dpms")).strip(),
                 "edge": is_edge(edid), "nondesktop": bool(edid) and is_nondesktop(edid),
                 "model": ""}
         try:

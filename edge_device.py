@@ -57,6 +57,9 @@ NO_LOCK_SOURCE = 3
 # override not active, after a boot or because it was cleared), while waiting
 # for it and while cage runs on it. It is a read of sysfs, so it is cheap.
 DESKTOP_RECHECK_SECONDS = 5
+# How long the Edge may read as switched off under cage before the kiosk starts
+# again on a new lease (see edge_switched_off()).
+SWITCHED_OFF_SECONDS = 10
 
 
 def log(message):
@@ -231,6 +234,22 @@ DRM_IOCTL_MODE_GETRESOURCES = 0xC04064A0
 DRM_IOCTL_MODE_SETCRTC = 0xC06864A2
 
 
+def edge_switched_off(name, connectors=None):
+    """Whether the connector `name` has a monitor plugged in and is switched off.
+
+    While cage runs it keeps its output on, so off means the compositor
+    that leased it out switched it off: GNOME's does that to every output,
+    the leased one included, when it blanks its screens (lock or idle), and
+    never switches it back on, so cage fails every commit and never recovers
+    (REPORT-ubuntu-nvidia.md). Unplugged does not count: Hyprland keeps the
+    lease then, and cage picks the Edge up again on the replug.
+    """
+    if connectors is None:
+        connectors = edge_hw.connectors()
+    return any(c["name"] == name and c["connected"] and c["dpms"] == "Off"
+               for c in connectors)
+
+
 def lease_crtcs(fd):
     """The CRTC ids a lease grants (a lease fd shows only its own objects)."""
     res = bytearray(64)
@@ -300,6 +319,7 @@ def run_on_lease(client, conn, cmd):
         child.wait(timeout=10)
 
     pidfd = os.pidfd_open(child.pid)
+    off_since = None
     while True:
         readable, _, _ = select.select([client.sock, pidfd], [], [], DESKTOP_RECHECK_SECONDS)
         if pidfd in readable:
@@ -324,6 +344,17 @@ def run_on_lease(client, conn, cmd):
             # blank(): the output is the desktop's now.
             log("the Edge is an ordinary monitor now (EDID override not active); "
                 "stopping cage")
+            stop_cage()
+            return 1
+        # Off for a while, not just once: cage's first modeset may still be
+        # on its way.
+        if not edge_switched_off(CONNECTOR):
+            off_since = None
+        elif off_since is None:
+            off_since = time.monotonic()
+        elif time.monotonic() - off_since >= SWITCHED_OFF_SECONDS:
+            log(f"the compositor switched {CONNECTOR} off under cage; "
+                "stopping cage, to start again on a new lease")
             stop_cage()
             return 1
 
@@ -504,9 +535,9 @@ class GnomeScreenSaverLock(ScreenSaverLock):
     and says nothing there; this one has the same GetActive and
     ActiveChanged. It goes active on lock and on an idle blank without a lock
     alike, about half a second before GNOME switches every screen off, the
-    Edge included; stopping the kiosk then and starting it on a new lease
-    when it goes inactive is what brings the Edge back
-    (REPORT-ubuntu-nvidia.md).
+    Edge included (see edge_switched_off()); stopping the kiosk then and
+    starting it on a new lease when it goes inactive is what brings the
+    Edge back (REPORT-ubuntu-nvidia.md).
     """
 
     name = "org.gnome.ScreenSaver"

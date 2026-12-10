@@ -56,6 +56,9 @@ try one, an issue with what happened is very welcome.
    and starts it on unlock. It learns of locks from Hyprland's lock
    notifications where the compositor offers them, and otherwise from
    `org.freedesktop.ScreenSaver` (KDE) or `org.gnome.ScreenSaver` (GNOME).
+   Should the desktop switch the Edge off under the kiosk all the same
+   (GNOME does when it blanks its screens), the kiosk starts again on a new
+   lease after a few seconds.
 
 ## Requirements
 

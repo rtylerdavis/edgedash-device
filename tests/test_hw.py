@@ -104,6 +104,7 @@ class Sysfs(unittest.TestCase):
         path.mkdir()
         (path / "edid").write_bytes(edid)
         (path / "status").write_text("connected\n" if connected else "disconnected\n")
+        (path / "dpms").write_text("On\n" if connected else "Off\n")
 
     def test_connectors(self):
         self.card("card0", "amdgpu")
@@ -115,8 +116,8 @@ class Sysfs(unittest.TestCase):
         found = {c["name"]: c for c in hw.connectors(str(self.root))}
         self.assertEqual(set(found), {"DP-3", "HDMI-A-4", "DP-1"})
         self.assertEqual(found["DP-3"], {"name": "DP-3", "card": "card0", "driver": "amdgpu",
-                                         "connected": True, "edge": True, "nondesktop": True,
-                                         "model": "XENEON EDGE"})
+                                         "connected": True, "dpms": "On", "edge": True,
+                                         "nondesktop": True, "model": "XENEON EDGE"})
         self.assertFalse(found["HDMI-A-4"]["connected"])
         self.assertEqual(found["DP-1"]["driver"], "i915")
         self.assertFalse(found["DP-1"]["edge"])

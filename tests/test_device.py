@@ -9,9 +9,9 @@ sys.path.insert(0, str(ROOT))
 import edge_device as dev  # noqa: E402
 
 
-def conn(name, connected=True, edge=False, nondesktop=False):
+def conn(name, connected=True, edge=False, nondesktop=False, dpms="On"):
     return {"name": name, "card": "card0", "driver": "xe", "connected": connected,
-            "edge": edge, "nondesktop": nondesktop, "model": ""}
+            "dpms": dpms, "edge": edge, "nondesktop": nondesktop, "model": ""}
 
 
 class DesktopOutput(unittest.TestCase):
@@ -36,6 +36,25 @@ class DesktopOutput(unittest.TestCase):
 
     def test_other_monitors_do_not_count(self):
         self.assertFalse(dev.edge_is_desktop_output([conn("eDP-1"), conn("HDMI-A-1")]))
+
+
+class SwitchedOff(unittest.TestCase):
+    def test_on_is_fine(self):
+        self.assertFalse(dev.edge_switched_off("DP-2", [conn("DP-2", edge=True, nondesktop=True)]))
+
+    def test_off_while_plugged_in(self):
+        # GNOME's lock blanks the leased output too (REPORT-ubuntu-nvidia.md).
+        self.assertTrue(dev.edge_switched_off(
+            "DP-2", [conn("eDP-1"), conn("DP-2", edge=True, nondesktop=True, dpms="Off")]))
+
+    def test_unplugged_does_not_count(self):
+        self.assertFalse(dev.edge_switched_off(
+            "DP-2", [conn("DP-2", connected=False, dpms="Off")]))
+
+    def test_only_its_own_connector(self):
+        self.assertFalse(dev.edge_switched_off(
+            "DP-2", [conn("eDP-1", dpms="Off"), conn("DP-2", edge=True, nondesktop=True)]))
+        self.assertFalse(dev.edge_switched_off("DP-2", [conn("DP-21", dpms="Off")]))
 
 
 if __name__ == "__main__":

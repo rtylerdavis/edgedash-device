@@ -6,18 +6,33 @@
 #   sudo bash root-setup.sh touch-install       only the touch udev rule (GNOME, which
 #   sudo bash root-setup.sh touch-uninstall     keeps the Edge out of the desktop itself)
 #   sudo bash root-setup.sh touch-status
+#
+# The boot side comes in two kinds, chosen by the tools present:
+#   fedora  grubby for the kernel argument, dracut for the initramfs
+#   limine  Limine's entry tool for the argument, mkinitcpio for the initramfs,
+#           both rebuilt by limine-update (Omarchy; REPORT-omarchy.md section 3)
 set -euo pipefail
 
 HERE="$(dirname "$(readlink -f "$0")")"
 NAME=xeneon-edge-nondesktop.bin
 FW=/usr/lib/firmware/edid/$NAME
 DRACUT_CONF=/etc/dracut.conf.d/90-xeneon-edge-edid.conf
+MKINITCPIO_CONF=/etc/mkinitcpio.conf.d/90-xeneon-edge-edid.conf
+LIMINE_CONF=/etc/limine-entry-tool.d/90-xeneon-edge.conf
 UDEV_RULE=/etc/udev/rules.d/71-xeneon-edge-touch.rules
 KVER="$(uname -r)"
 INITRD=/boot/initramfs-$KVER.img
 HW=(python3 -I "$HERE/edge_hw.py")
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
+
+if command -v grubby >/dev/null && command -v dracut >/dev/null; then
+    BOOT=fedora
+elif command -v limine-update >/dev/null && command -v mkinitcpio >/dev/null; then
+    BOOT=limine
+else
+    BOOT=none
+fi
 
 # The connector's GPU driver (amdgpu, i915, xe), for the status report.
 driver_of() {
@@ -30,6 +45,8 @@ driver_of() {
         return
     done
 }
+
+# -- fedora: grubby and dracut ---------------------------------------------------
 
 # The GPU driver reads the EDID as soon as it loads, which on Fedora is
 # inside the initramfs, so the file has to be in there and not only on the
@@ -67,11 +84,85 @@ remove_arg() {
     done
 }
 
+fedora_install() {
+    printf '# Xeneon Edge EDID override, see %s/README.md\ninstall_items+=" %s "\n' \
+        "$HERE" "$FW" > "$DRACUT_CONF"
+    remove_arg
+    add_arg "$1"
+    rebuild_initramfs
+}
+
+fedora_uninstall() {
+    remove_arg
+    rm -f "$DRACUT_CONF"
+    rebuild_initramfs
+}
+
+fedora_status() {
+    local arg="$1" connector="$2" driver="$3"
+    has() { [ -n "$connector" ] && grep -qF -- "$arg" "$1" 2>/dev/null && echo yes || echo no; }
+    echo "arguments on the system: $(all_args | tr '\n' ' ')"
+    echo "in $INITRD: $(lsinitrd "$INITRD" 2>/dev/null | grep -qF "edid/$NAME" && echo yes || echo no)"
+    if [ -n "$driver" ]; then
+        echo "$driver in initramfs:  $(lsinitrd "$INITRD" 2>/dev/null | grep -q "/$driver.ko" && echo yes || echo no)"
+    fi
+    echo "default boot entry:      $(grubby --info=DEFAULT 2>/dev/null | grep -qF -- "$arg" && [ -n "$connector" ] && echo yes || echo no)"
+    echo "/etc/kernel/cmdline:     $(has /etc/kernel/cmdline)"
+    echo "/etc/default/grub:       $(has /etc/default/grub)"
+}
+
+# -- limine: Limine's entry tool and mkinitcpio ------------------------------------
+
+# The kms hook loads the GPU driver inside the initramfs here too, so the
+# file goes in through mkinitcpio's FILES. limine-update rebuilds every
+# kernel's image (UKI) with it and writes the argument into Limine's entries.
+limine_install() {
+    mkdir -p "$(dirname "$MKINITCPIO_CONF")" "$(dirname "$LIMINE_CONF")"
+    printf '# Xeneon Edge EDID override, see %s/README.md\nFILES+=(%s)\n' \
+        "$HERE" "$FW" > "$MKINITCPIO_CONF"
+    printf '# Xeneon Edge EDID override, see %s/README.md\nKERNEL_CMDLINE[default]+=" %s"\n' \
+        "$HERE" "$1" > "$LIMINE_CONF"
+    echo "rebuilding the boot entries and images (limine-update, takes a minute)"
+    limine-update
+}
+
+limine_uninstall() {
+    rm -f "$MKINITCPIO_CONF" "$LIMINE_CONF"
+    echo "rebuilding the boot entries and images (limine-update, takes a minute)"
+    limine-update
+}
+
+limine_connector() {
+    grep -oE "drm\.edid_firmware=[A-Za-z0-9-]+:" "$LIMINE_CONF" 2>/dev/null |
+        head -1 | sed -E 's/^drm\.edid_firmware=([^:]+):$/\1/' || true
+}
+
+limine_status() {
+    local arg="$1" conf uki tmp
+    echo "Limine drop-in:          $([ -f "$LIMINE_CONF" ] && echo "$LIMINE_CONF" || echo no)"
+    echo "mkinitcpio drop-in:      $([ -f "$MKINITCPIO_CONF" ] && echo "$MKINITCPIO_CONF" || echo no)"
+    conf="$(find /boot -maxdepth 4 -name limine.conf 2>/dev/null | head -1)"
+    echo "in ${conf:-limine.conf}: $([ -n "$conf" ] && grep -qF -- "$arg" "$conf" && echo yes || echo no)"
+    if command -v objcopy >/dev/null; then
+        for uki in /boot/EFI/Linux/*.efi; do
+            [ -e "$uki" ] || continue
+            tmp="$(mktemp)"
+            objcopy -O binary --only-section=.initrd "$uki" "$tmp" 2>/dev/null || true
+            echo "EDID in ${uki##*/}: $(lsinitcpio "$tmp" 2>/dev/null | grep -qF "edid/$NAME" && echo yes || echo no)"
+            rm -f "$tmp"
+        done
+    fi
+}
+
+# -- the commands ------------------------------------------------------------------
+
 case "${1:-status}" in
     install)
         CONNECTOR="${2:-}"
         [[ "$CONNECTOR" =~ ^[A-Za-z]+(-[A-Za-z]+)*-[0-9]+$ ]] ||
             { echo "usage: $0 install CONNECTOR (such as DP-3)"; exit 2; }
+        [ "$BOOT" != none ] ||
+            { echo "neither grubby and dracut (Fedora) nor limine-update and mkinitcpio found"; exit 1; }
         # Built here from what the kernel shows on that connector, so nothing
         # but a Xeneon Edge can get the override.
         tmp="$(mktemp)"
@@ -79,20 +170,14 @@ case "${1:-status}" in
         "${HW[@]}" make "$CONNECTOR" "$tmp" ||
             { echo "refusing: no Xeneon Edge on $CONNECTOR"; exit 1; }
         install -D -m 0644 "$tmp" "$FW"
-        printf '# Xeneon Edge EDID override, see %s/README.md\ninstall_items+=" %s "\n' \
-            "$HERE" "$FW" > "$DRACUT_CONF"
         install -m 0644 "$HERE/71-xeneon-edge-touch.rules" "$UDEV_RULE"
         udevadm control --reload
-        remove_arg
-        add_arg "drm.edid_firmware=$CONNECTOR:edid/$NAME"
+        "${BOOT}_install" "drm.edid_firmware=$CONNECTOR:edid/$NAME"
         # Live too, so replugging the Edge picks it up before the next boot.
         printf '%s' "$CONNECTOR:edid/$NAME" > /sys/module/drm/parameters/edid_firmware
-        rebuild_initramfs
         bash "$0" status "$CONNECTOR" ;;
     uninstall)
-        remove_arg
-        rm -f "$DRACUT_CONF"
-        rebuild_initramfs
+        [ "$BOOT" = none ] || "${BOOT}_uninstall"
         rm -f "$FW" "$UDEV_RULE"
         udevadm control --reload
         # One NUL byte, not an empty string: a parameter in sysfs only changes
@@ -105,23 +190,19 @@ case "${1:-status}" in
         set +o pipefail
         CONNECTOR="${2:-}"
         if [ -z "$CONNECTOR" ]; then
-            CONNECTOR="$(all_args | head -1 | sed -E 's/^drm\.edid_firmware=([^:]+):.*/\1/')"
+            case "$BOOT" in
+                fedora) CONNECTOR="$(all_args | head -1 | sed -E 's/^drm\.edid_firmware=([^:]+):.*/\1/')" ;;
+                limine) CONNECTOR="$(limine_connector)" ;;
+            esac
         fi
         ARG="drm.edid_firmware=$CONNECTOR:edid/$NAME"
         DRIVER="$(driver_of "$CONNECTOR")"
-        has() { [ -n "$CONNECTOR" ] && grep -qF -- "$ARG" "$1" 2>/dev/null && echo yes || echo no; }
+        echo "boot side:               $BOOT"
         echo "connector:               ${CONNECTOR:-none}"
         echo "GPU driver:              ${DRIVER:-unknown}"
-        echo "arguments on the system: $(all_args | tr '\n' ' ')"
         echo "firmware file:           $([ -f "$FW" ] && echo yes || echo no)"
-        echo "in $INITRD: $(lsinitrd "$INITRD" 2>/dev/null | grep -qF "edid/$NAME" && echo yes || echo no)"
-        if [ -n "$DRIVER" ]; then
-            echo "$DRIVER in initramfs:  $(lsinitrd "$INITRD" 2>/dev/null | grep -q "/$DRIVER.ko" && echo yes || echo no)"
-        fi
-        echo "default boot entry:      $(grubby --info=DEFAULT 2>/dev/null | grep -qF -- "$ARG" && [ -n "$CONNECTOR" ] && echo yes || echo no)"
-        echo "/etc/kernel/cmdline:     $(has /etc/kernel/cmdline)"
-        echo "/etc/default/grub:       $(has /etc/default/grub)"
-        echo "running kernel has it:   $(has /proc/cmdline)"
+        [ "$BOOT" = none ] || "${BOOT}_status" "$ARG" "$CONNECTOR" "$DRIVER"
+        echo "running kernel has it:   $([ -n "$CONNECTOR" ] && grep -qF -- "$ARG" /proc/cmdline && echo yes || echo no)"
         echo "live parameter:          '$(cat /sys/module/drm/parameters/edid_firmware)'"
         echo "touch udev rule:         $([ -f "$UDEV_RULE" ] && echo yes || echo no)" ;;
     touch-install)

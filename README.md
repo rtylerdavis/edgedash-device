@@ -33,18 +33,25 @@ Device mode itself has also been tried by hand, without the installer, on:
   changes, and re-applying it after a suspend brings the Edge back. See
   [REPORT-ubuntu-nvidia.md](REPORT-ubuntu-nvidia.md).
 
-The installer handles two setups: **KDE Plasma on Fedora 45**, with the EDID
-override, and **GNOME 48 or later on any distribution**, with GNOME's
-for-lease setting. The GNOME path is new; an issue with how it went is very
-welcome. The installer stops on other desktops unless you pass
-`--unsupported`, and on KDE without Fedora's boot tools (grubby, dracut).
+The installer handles three setups:
+- **KDE Plasma on Fedora 45**, with the EDID override set up through grubby
+  and dracut;
+- **Hyprland on Omarchy** (Arch, with Limine and mkinitcpio), with the EDID
+  override set up through Limine's entry tool and mkinitcpio;
+- **GNOME 48 or later on any distribution**, with GNOME's for-lease setting.
+
+The Hyprland and GNOME paths are new; an issue with how they went is very
+welcome. Other pairs of desktop and boot setup get a warning. The installer
+stops on other desktops unless you pass `--unsupported`, and for the EDID
+override without one of the two boot setups.
 
 ## How it works
 
 1. **EDID override at boot.** The kernel loads a copy of the Edge's own EDID
    with one extra DisplayID block that says "head-mounted VR". The kernel
    then marks that connector non-desktop (`drm.edid_firmware` on the kernel
-   command line).
+   command line). The file goes into the initramfs too, where the GPU driver
+   loads: through dracut on Fedora, through mkinitcpio on Omarchy.
    On GNOME there is no override: GNOME's own for-lease setting takes the
    Edge out of the layout instead, saved in `~/.config/monitors.xml`, with no
    root and no boot changes.
@@ -83,6 +90,8 @@ welcome. The installer stops on other desktops unless you pass
   Edge as an ordinary monitor
 - On KDE: `sudo dnf install cage gcc`; everything else it uses (grubby,
   dracut, kwriteconfig6) comes with Fedora KDE
+- On Omarchy: `sudo pacman -S cage base-devel`; limine-update, mkinitcpio
+  and lsinitcpio come with Omarchy
 - On GNOME: cage, gcc and PyGObject, for example
   `sudo apt install cage build-essential python3-gi` on Ubuntu
 - The Edge connected for picture (DisplayPort or USB-C) and for touch (the
@@ -112,7 +121,9 @@ The installer:
    on, if an older version of this switched it off);
 5. runs `root-setup.sh` with sudo for the system part, which builds the
    override from the EDID on that connector itself and refuses anything that
-   is not a Xeneon Edge.
+   is not a Xeneon Edge. On Omarchy it writes a Limine drop-in and a
+   mkinitcpio drop-in, and `limine-update` then rebuilds every kernel's
+   boot image with both.
 
 Then reboot. The Edge comes up as a device with the dashboard on it.
 
@@ -134,6 +145,11 @@ onto the Edge as a device.
 | `/etc/dracut.conf.d/90-xeneon-edge-edid.conf` | puts that file in the initramfs, where the GPU driver loads |
 | `/etc/udev/rules.d/71-xeneon-edge-touch.rules` | touchscreen access for your user |
 | kernel command line | `drm.edid_firmware=<connector>:edid/xeneon-edge-nondesktop.bin`, through grubby, `/etc/kernel/cmdline` and `/etc/default/grub` |
+
+On Omarchy, the dracut file and the kernel command line rows are replaced
+by `/etc/limine-entry-tool.d/90-xeneon-edge.conf` (the argument) and
+`/etc/mkinitcpio.conf.d/90-xeneon-edge-edid.conf` (the file in the
+initramfs), and `limine-update` rebuilds the boot images.
 
 On GNOME, the last four rows are replaced by one: `~/.config/monitors.xml`,
 GNOME's own display settings, with the Edge set for lease. Nothing outside
@@ -158,6 +174,10 @@ To get it back for one boot:
 3. On the line starting with `linux`, delete `drm.edid_firmware=...` up to
    the next space.
 4. Press Ctrl+X to boot.
+
+On Omarchy, Limine's menu shows at boot. Pick a snapshot from before the
+install, which boots without the override, or highlight the entry, press
+`e`, delete `drm.edid_firmware=...` and press F10 to boot.
 
 Then run `./edge_setup.py install` again to move the override to the Edge's
 current connector, or `./edge_setup.py uninstall` to remove it.
@@ -248,6 +268,10 @@ back when they end.
   and push notification popups half off the screen. Restarting Plasma
   (`systemctl --user restart plasma-plasmashell.service`) or a reboot fixes
   it.
+- On Omarchy, a snapshot from before the install boots without the
+  override, and the kiosk then runs the old way. A snapper rollback can
+  leave `/etc` and the boot images out of step: run `./edge_setup.py install`
+  again after one.
 - One Edge per computer.
 - The shim depends on how cage opens its device. A new cage or wlroots
   version could need a change to it.

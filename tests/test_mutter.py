@@ -112,7 +112,8 @@ class Installer(unittest.TestCase):
         self.assertEqual(setup.desktop("ubuntu:GNOME"), "gnome")
         self.assertEqual(setup.desktop("GNOME"), "gnome")
         self.assertEqual(setup.desktop("KDE"), "kde")
-        self.assertIsNone(setup.desktop("Hyprland"))
+        self.assertEqual(setup.desktop("Hyprland"), "hyprland")
+        self.assertIsNone(setup.desktop("sway"))
 
     def test_gnome_version(self):
         self.assertEqual(setup.gnome_version("GNOME Shell 50.1\n"), 50)

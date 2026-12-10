@@ -99,6 +99,23 @@ class Units(unittest.TestCase):
                 self.assertNotIn("–", text, path.name)
 
 
+class BootSide(unittest.TestCase):
+    def which(self, *present):
+        return lambda name: f"/usr/bin/{name}" if name in present else None
+
+    def test_fedora(self):
+        self.assertEqual(setup.boot_side(self.which("grubby", "dracut", "lsinitrd")), "fedora")
+
+    def test_limine_with_mkinitcpio(self):
+        # Omarchy (REPORT-omarchy.md section 3).
+        self.assertEqual(
+            setup.boot_side(self.which("limine-update", "mkinitcpio", "lsinitcpio")), "limine")
+
+    def test_half_a_setup_is_none(self):
+        self.assertIsNone(setup.boot_side(self.which("grubby", "mkinitcpio")))
+        self.assertIsNone(setup.boot_side(self.which()))
+
+
 class Identify(unittest.TestCase):
     def test_a_missing_screen_is_reported(self):
         try:

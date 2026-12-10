@@ -1,0 +1,82 @@
+# Handoff: test the GNOME install on the Ubuntu laptop
+
+For the Claude session on the Ubuntu 26.04 laptop (GNOME 50.1, the Edge on
+DP-2, Intel i915), which ran HANDOFF-ubuntu-nvidia.md. The `gnome` branch
+now installs device mode on GNOME with GNOME's own for-lease setting (as in
+section 10 of REPORT-ubuntu-nvidia.md), with no EDID override and no boot
+changes. This checks the real install, end to end.
+
+## Rules
+
+As before:
+- No EDID bytes or serial numbers anywhere: messages, notes, the report.
+- Anything that needs sudo beyond the steps below goes to the user first.
+- Send the desktop session (`edgedash-device-4b`) a short note after each
+  numbered step. Report problems as you find them, not at the end.
+
+## 0. Start clean
+
+- `git fetch && git checkout gnome && git pull` in ~/Projects/edgedash-device.
+- Nothing from the earlier tests should be left over. Check:
+  - no drop-in in `~/.config/systemd/user/edge-kiosk.service.d/`;
+  - no `/etc/udev/rules.d/71-xeneon-edge-touch.rules`;
+  - an empty `/sys/module/drm/parameters/edid_firmware`;
+  - no for-lease entry in `~/.config/monitors.xml`.
+- The Edge is an ordinary monitor with the stock dashboard on it.
+- `sudo apt install cage build-essential python3-gi` (likely already there).
+
+## 1. Install
+
+- `./edge_setup.py install --dry-run`: the plan should name GNOME's steps
+  (the touch rule, the for-lease setting, a kiosk restart) and no boot ones.
+- `./edge_setup.py install`:
+  - the code shows on the Edge and the user types it;
+  - sudo asks once, for the touch rule;
+  - GNOME's "keep these display settings?" prompt appears, and the user
+    chooses Keep Changes;
+  - the dashboard ends up on the Edge as a device, with no reboot.
+- Then check:
+  - `./edge_setup.py status` (method mutter, DP-2 set for lease in GNOME);
+  - the kiosk log: `leased DP-2 through /dev/dri/card1`;
+  - `~/.config/monitors.xml` has the for-lease entry (don't print the serial);
+  - touch works on the dashboard, and taps don't reach the laptop.
+
+## 2. Lock, idle blank, suspend
+
+lock-watch is the installed unit now (`edge-lock-watch.service`).
+- **Lock and unlock:** the Edge goes dark and comes back.
+- **Idle blank:** set idle-delay to 60 and lock-enabled to false, then restore
+  both. The Edge goes dark with the laptop and comes back.
+- **Suspend and wake:** after the unlock the kiosk log should show
+  `GNOME has DP-2 set for lease but does not offer it; applying its display
+  settings again`, then the lease, with the dashboard back within a few
+  seconds and **no replug**. This is the main new behaviour. Note the time
+  from the unlock to `placed on DP-2`.
+
+## 3. Replug and login
+
+- **Unplug and replug:** the dashboard comes back by itself.
+- **Logout and login:** stop `edge-dashboard.service` first, so the portal race
+  doesn't slow the next session. At login the dashboard should come up on the
+  Edge by itself (GNOME offers DP-2 twice at startup; the launcher picks
+  card1). Note what the GDM greeter shows on the Edge.
+
+## 4. Fallback
+
+- `python3 ~/edge-test/forlease.py unlease DP-2` (temporary): the kiosk
+  should log `the Edge is an ordinary monitor (not set for lease in GNOME)`,
+  wait about 4 s, then run the stock dashboard on the Edge as a window.
+- `python3 ~/edge-test/forlease.py lease DP-2` (temporary): within about 2 s
+  the launcher logs `the Edge is a device again` and leases it again.
+
+## 5. Uninstall
+
+- `./edge_setup.py uninstall`:
+  - GNOME's prompt appears again (Keep Changes), and the Edge comes back into
+    the layout at 100%;
+  - sudo asks once, for the touch rule;
+  - the stock dashboard runs on the Edge as a window.
+- Then check that `status` shows nothing installed and that monitors.xml has
+  no for-lease entry.
+- Leave the laptop like that. Send the desktop session a short report with
+  timings and anything that surprised you.

@@ -296,6 +296,18 @@ back when they end.
   fallen back), plugging the Edge in can pull the focus and the pointer to
   the dashboard, a race with the desktop's own handling of a new monitor
   (seen on Omarchy about 5 times in 8). Device mode never sees it.
+- On CachyOS's Hyprland edition, the login screen (noctalia-greeter) runs
+  its own compositor, which uses the Edge as a monitor and put the password
+  prompt on it. Pin the greeter to your main screen: add
+  `[output]` and `name = "eDP-1"` (your screen's name, from
+  `noctalia-greeter outputs --details`) to
+  `/var/lib/noctalia-greeter/greeter.toml`. With that, the Edge stays black
+  at the login screen.
+- CachyOS's Hyprland config ties workspaces 1 to 3 to `MONITOR1`, which it
+  leaves empty, so whenever the Edge is an ordinary monitor (before the
+  install, or in the fallback) a Hyprland reload with the focus on the Edge
+  moves those workspaces, and their windows, onto it. Set `MONITOR1` to
+  your main screen in `~/.config/hypr/config/variables.lua`.
 - On Omarchy, a snapshot from before the install boots without the
   override, and the kiosk then runs the old way. A snapper rollback can
   leave `/etc` and the boot images out of step: run `./edge_setup.py install`

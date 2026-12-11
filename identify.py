@@ -16,12 +16,16 @@ On stdout, one line each, for the installer:
 
 A full-screen window may take the keyboard from the terminal, so digits
 typed into the window count too: the installer compares them.
+
+Its input is a pipe from the installer, which may not be its parent (see
+edge_setup.confirm()); it quits when that pipe closes.
 """
 
 import argparse
+import os
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSocketNotifier, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QRasterWindow
 
 #: How long after showing the window to ask which screen it is on. Qt learns
@@ -105,6 +109,17 @@ def main():
 
     QTimer.singleShot(SETTLE_MS, check)
     QTimer.singleShot(int(args.timeout * 1000), lambda: app.exit(0))
+
+    if not sys.stdin.isatty():
+        def stdin_ready():
+            try:
+                if not os.read(sys.stdin.fileno(), 4096):
+                    app.exit(0)
+            except OSError:
+                app.exit(0)
+
+        notifier = QSocketNotifier(sys.stdin.fileno(), QSocketNotifier.Type.Read)
+        notifier.activated.connect(stdin_ready)
     return app.exec()
 
 

@@ -288,9 +288,16 @@ class Lines:
 def confirm(connector, python):
     """Show a code on `connector` and have the person type it."""
     code = str(secrets.randbelow(900) + 100)
-    proc = subprocess.Popen(
-        [python, "-I", str(HERE / "identify.py"), "--connector", connector, "--code", code],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    cmd = [python, "-I", str(HERE / "identify.py"), "--connector", connector, "--code", code]
+    # Not a child of this terminal: Hyprland with window swallowing (CachyOS's
+    # default) hides the terminal a new window comes from, and with it this
+    # prompt. setsid -f leaves the window to whoever adopts orphans. It is
+    # ended by closing its input, not as a child.
+    setsid = shutil.which("setsid")
+    if setsid:
+        cmd = [setsid, "-f", *cmd]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL)
     window = Lines(proc.stdout.fileno())
     try:
         shown = False
@@ -340,6 +347,17 @@ def confirm(connector, python):
                     say("That is not the code on the screen. Try again, or Enter to cancel.")
         return False
     finally:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        # Gone once its output closes; a few seconds at most.
+        deadline = time.monotonic() + 5
+        while not window.closed and time.monotonic() < deadline:
+            ready, _, _ = select.select([proc.stdout], [], [], deadline - time.monotonic())
+            if not ready:
+                break
+            window.read()
         proc.terminate()
         try:
             proc.wait(timeout=5)

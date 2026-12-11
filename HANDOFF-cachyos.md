@@ -24,10 +24,17 @@ answer most questions.
   `wayland-info` output whole.
 - Run everything from a terminal inside the desktop session, not over SSH.
 - Anything that needs sudo beyond the steps below goes to the user first.
-- The desktop session that wrote this is `edgedash-device-4b`. With Remote
-  Control on, find it with `ListAgents` and send it a short note after each
-  numbered step. Report problems as you find them, not at the end. If it
-  cannot be reached, carry on and keep notes in ~/edge-test/notes.md.
+- The desktop session that wrote this is `edgedash-device-4b` on its own
+  machine. From another machine it shows under its Remote Control title
+  instead, so if `ListAgents` has no `edgedash-device-4b`, ask the user which
+  session it is. Once it has messaged you, reply to that message's sender.
+  Send it a short note after each numbered step. Report problems as you find
+  them, not at the end. If it cannot be reached, carry on and keep notes in
+  ~/edge-test/notes.md.
+- The installer needs a real terminal: it asks for the code shown on the
+  Edge, and sudo asks for the password. Claude Code's `!` gives it no input,
+  so the user runs `install` and `uninstall` in a terminal, under `script -q
+  ~/edge-test/<name>.log` so you can read what happened.
 - When the desktop session pushes a fix during the test, `git pull` and then
   `./edge_setup.py update`. The drop-in runs the copy in
   `~/.local/share/edge-device`, not the clone, and `update` refreshes it
@@ -56,8 +63,8 @@ variant first. GNOME does not depend on the boot side.
 
 ## 1. Edge Dash from the fixes' test branch
 
-Edge Dash comes from the test branch of the user's fork, which carries six
-fixes for upstream. With the Edge plugged in, install it:
+Edge Dash comes from the test branch of the user's fork, which carries the
+fixes for upstream from the Ubuntu and Omarchy rounds. With the Edge plugged in, install it:
 
 ```bash
 git clone -b test/device-mode-round https://github.com/rtylerdavis/EdgeDisplayWidgets ~/Projects/EdgeDisplayWidgets-test
@@ -69,7 +76,9 @@ user's OK and run it again. Then check, and report each as works or not:
 - **Heartbeat strip:** its clock and connection dot show (note the Qt
   version, `pacman -Q qt6-base`).
 - **Placement:** the kiosk lands full screen on the Edge, not on the laptop's
-  screen.
+  screen, and the focus stays where it was. On Hyprland it shows tiled on
+  the laptop for about a tenth of a second first, then moves; that is
+  expected (REPORT-hyprland-install.md, finding 2).
 - **Laptop without the Edge:** unplug the Edge, reboot and log in. The kiosk
   must not cover the laptop's screen. It waits in a small window. Plug the
   Edge in again, and it goes full screen there. Do this one now, before
@@ -78,7 +87,11 @@ user's OK and run it again. Then check, and report each as works or not:
   config Hyprland uses (`hyprland.conf` or `hyprland.lua`), whether the
   script wrote the matching file, and add the line it asks for. Then check
   `hyprctl configerrors` is empty, and that a restarted kiosk does not take
-  the focus.
+  the focus. With `hyprland.lua` the module also binds the Edge's
+  touchscreen to the Edge: in window mode, a tap on the Edge must reach the
+  dashboard (`hyprctl activewindow` turns to edge-dashboard), not the laptop.
+  Known and accepted: plugging the Edge in while the kiosk runs as a window
+  can pull the focus to it.
 - **On GNOME:** log out and in with `edge-dashboard.service` running. Apps
   should open at once, with no portal timeouts in the journal.
 - **Staying on the Edge across suspends:** with the Edge as an ordinary monitor
@@ -120,7 +133,11 @@ cd ~/Projects/edgedash-device
 ## 3. Device mode at work
 
 - **Boot:** on KDE and Hyprland, the Edge stays dark through boot and login,
-  then shows the dashboard as a device.
+  then shows the dashboard as a device. At every boot with the override,
+  note whether the laptop shows its usual boot screen and any disk password
+  prompt. Omarchy hung once before its disk prompt, with the laptop screen
+  off (REPORT-hyprland-install.md, finding 6). If it happens, type the disk
+  password blind and press Enter, and note whether it then boots.
 - **Lease:** the kiosk log (`journalctl --user -u edge-kiosk -b`) shows
   `leased <connector> through /dev/dri/cardN`. The desktop no longer lists
   the Edge as a monitor.
@@ -147,9 +164,20 @@ cd ~/Projects/edgedash-device
     replug. Within about 2 s the launcher logs `the Edge is a device again`
     and leases it.
 - **GNOME:** do the same with the for-lease setting, using the helper from
-  REPORT-ubuntu-nvidia.md's appendix: `forlease.py unlease`, then
-  `forlease.py lease`, both temporary.
-- **Touch on the Edge as a window:** note where it goes.
+  REPORT-ubuntu-nvidia.md's appendix, saved: `forlease.py unlease DP-x
+  --persist` (Keep Changes), then `forlease.py lease DP-x --persist`. Not the
+  temporary form while the dashboard is on the lease: GNOME then cannot draw
+  on the Edge until a replug, a known GNOME bug (REPORT-gnome-install.md,
+  finding 8).
+- **GNOME Settings:** with the dashboard on the lease, change the laptop
+  screen's scale in Settings > Displays and choose Keep Changes. The Edge
+  freezes, and about 30 s later the launcher sets it for lease again and the
+  dashboard is back. `status` then warns that the saved settings lost it,
+  and `./edge_setup.py install` (in a terminal) saves it again without a
+  code. Set the scale back the same way.
+- **Touch on the Edge as a window:** it should reach the dashboard on
+  Hyprland (the touch binding) and follow the desktop's touchscreen setting
+  elsewhere. Note where it goes.
 
 ## 5. Recovery path (look only, KDE and Hyprland)
 

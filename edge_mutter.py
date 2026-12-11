@@ -5,7 +5,7 @@ Since GNOME 48 Mutter can offer an ordinary monitor for leasing itself
 "monitors-for-lease", a list of monitors that must not be in the layout, and
 GetCurrentState says "is-for-lease" for each monitor. On GNOME this takes
 the place of the EDID override: no root, no kernel argument, and the setting
-lives in ~/.config/monitors.xml. REPORT-ubuntu-nvidia.md section 10.
+lives in ~/.config/monitors.xml. testing/REPORT-ubuntu-nvidia.md section 10.
 
 The functions on GetCurrentState's answer are pure, for the tests; the ones
 that talk to Mutter import PyGObject when called, so the rest of the
@@ -178,7 +178,7 @@ def reapply():
 
     After a suspend Mutter stops offering its for-lease monitors until its
     connector lists are rebuilt, and applying a config rebuilds them
-    (REPORT-ubuntu-nvidia.md section 10, step 8).
+    (testing/REPORT-ubuntu-nvidia.md section 10, step 8).
     """
     state = current_state()
     apply(state, layout_without(state), for_lease_specs(state))

@@ -10,7 +10,7 @@
 # The boot side comes in two kinds, chosen by the tools present:
 #   fedora  grubby for the kernel argument, dracut for the initramfs
 #   limine  Limine's entry tool for the argument, mkinitcpio for the initramfs,
-#           both rebuilt by limine-update (Omarchy; REPORT-omarchy.md section 3)
+#           both rebuilt by limine-update (Omarchy; testing/REPORT-omarchy.md section 3)
 set -euo pipefail
 
 HERE="$(dirname "$(readlink -f "$0")")"

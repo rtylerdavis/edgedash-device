@@ -56,7 +56,7 @@ class SwitchedOff(unittest.TestCase):
         self.assertFalse(dev.edge_switched_off("DP-2", [conn("DP-2", edge=True, nondesktop=True)]))
 
     def test_off_while_plugged_in(self):
-        # GNOME's lock blanks the leased output too (REPORT-ubuntu-nvidia.md).
+        # GNOME's lock blanks the leased output too (testing/REPORT-ubuntu-nvidia.md).
         self.assertTrue(dev.edge_switched_off(
             "DP-2", [conn("eDP-1"), conn("DP-2", edge=True, nondesktop=True, dpms="Off")]))
 

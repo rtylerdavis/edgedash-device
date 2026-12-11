@@ -107,7 +107,7 @@ class BootSide(unittest.TestCase):
         self.assertEqual(setup.boot_side(self.which("grubby", "dracut", "lsinitrd")), "fedora")
 
     def test_limine_with_mkinitcpio(self):
-        # Omarchy (REPORT-omarchy.md section 3).
+        # Omarchy (testing/REPORT-omarchy.md section 3).
         self.assertEqual(
             setup.boot_side(self.which("limine-update", "mkinitcpio", "lsinitcpio")), "limine")
 

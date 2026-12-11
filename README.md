@@ -15,35 +15,31 @@ Corsair. Xeneon is a trademark of Corsair.
 
 ## Status
 
-Installed and in use on one setup: **Fedora 45, KDE Plasma 6 on Wayland, AMD
-graphics (amdgpu)**, with the Edge on a USB-C (USB4) port that carries both
-picture and touch, cage 0.3.1 and wlroots 0.20.2.
+**A preview.** It is in daily use on one machine and has been tested on the
+setups below, each round with fixes along the way. Expect rough edges on
+anything not in the table.
 
-Device mode itself has also been tried by hand, without the installer, on:
+| Distribution | Desktop | Graphics | How the Edge is kept out | Result | Report |
+|---|---|---|---|---|---|
+| Fedora 45 | KDE Plasma 6 | AMD (amdgpu) | EDID override, grubby and dracut | in daily use | |
+| Ubuntu 26.04 | GNOME 50 | Intel (i915), NVIDIA hybrid laptop | GNOME's for-lease setting | works | [gnome-install](testing/REPORT-gnome-install.md) |
+| Omarchy 4.6 (Arch) | Hyprland 0.57 | Intel (xe) | EDID override, Limine and mkinitcpio | works | [hyprland-install](testing/REPORT-hyprland-install.md) |
+| CachyOS | Hyprland 0.57 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-hyprland](testing/REPORT-cachyos-hyprland.md) |
 
-- **Omarchy 4.6 (Arch) with Hyprland 0.57 and Intel graphics (xe)**: the
-  override, the lease, cage, touch, locking, screenshots, unplugging,
-  suspend and the fallback to an ordinary monitor work there, the last two
-  after fixes. See [REPORT-omarchy.md](REPORT-omarchy.md).
-- **Ubuntu 26.04 with GNOME 50 and Intel graphics (i915)**, on a laptop
-  whose NVIDIA GPU drives no outputs: the same works there after fixes,
-  except suspend. After any suspend GNOME stops offering the Edge for
-  leasing until it is replugged, a GNOME bug. GNOME's own for-lease setting
-  also works there in place of the EDID override, with no root and no boot
-  changes, and re-applying it after a suspend brings the Edge back. See
-  [REPORT-ubuntu-nvidia.md](REPORT-ubuntu-nvidia.md).
+Next to try: CachyOS with KDE Plasma and with GNOME, Fedora Workstation
+(GNOME), Bazzite, and an NVIDIA card driving the Edge. Earlier rounds, done
+by hand before the installer covered them, are in [testing/](testing/).
 
-The installer handles three setups:
-- **KDE Plasma on Fedora 45**, with the EDID override set up through grubby
-  and dracut;
-- **Hyprland on Omarchy** (Arch, with Limine and mkinitcpio), with the EDID
-  override set up through Limine's entry tool and mkinitcpio;
-- **GNOME 48 or later on any distribution**, with GNOME's for-lease setting.
+The installer handles:
+- **KDE Plasma and Hyprland** with the EDID override, set up through Fedora's
+  grubby and dracut, or through Limine and mkinitcpio (Omarchy, CachyOS);
+- **GNOME 48 or later on any distribution**, with GNOME's for-lease setting
+  and no boot changes.
 
-The Hyprland and GNOME paths are new; an issue with how they went is very
-welcome. Other pairs of desktop and boot setup get a warning. The installer
-stops on other desktops unless you pass `--unsupported`, and for the EDID
-override without one of the two boot setups.
+Other pairs of desktop and boot setup get a warning. It stops on other
+desktops unless you pass `--unsupported`, for the EDID override without one
+of the two boot setups, and when an NVIDIA GPU drives the Edge, since
+leasing from NVIDIA's driver has not been tried.
 
 ## How it works
 
@@ -51,7 +47,8 @@ override without one of the two boot setups.
    with one extra DisplayID block that says "head-mounted VR". The kernel
    then marks that connector non-desktop (`drm.edid_firmware` on the kernel
    command line). The file goes into the initramfs too, where the GPU driver
-   loads: through dracut on Fedora, through mkinitcpio on Omarchy.
+   loads: through dracut on Fedora, through mkinitcpio with Limine (Omarchy,
+   CachyOS).
    On GNOME there is no override: GNOME's own for-lease setting takes the
    Edge out of the layout instead, saved in `~/.config/monitors.xml`, with no
    root and no boot changes.
@@ -84,14 +81,15 @@ override without one of the two boot setups.
 
 ## Requirements
 
-- Fedora 45 with KDE Plasma, or GNOME 48 or later on any distribution, in a
+- KDE Plasma or Hyprland on a system with Fedora's grubby and dracut or
+  with Limine and mkinitcpio, or GNOME 48 or later on any distribution, in a
   Wayland session
 - Edge Dash installed, with its kiosk (`edge-kiosk.service`) running on the
   Edge as an ordinary monitor
 - cage and a C compiler, and on GNOME PyGObject. The installer offers to
   install whichever are missing with dnf, apt or pacman, showing the command
   and asking first. Everything else it uses comes with the system: grubby
-  and dracut with Fedora, limine-update and mkinitcpio with Omarchy,
+  and dracut with Fedora, limine-update and mkinitcpio with Omarchy and CachyOS,
   kwriteconfig6 with KDE
 - The Edge connected for picture (DisplayPort or USB-C) and for touch (the
   same USB-C cable, or its USB cable). A USB-C cable has to carry video: the
@@ -120,9 +118,9 @@ The installer:
    on, if an older version of this switched it off);
 5. runs `root-setup.sh` with sudo for the system part, which builds the
    override from the EDID on that connector itself and refuses anything that
-   is not a Xeneon Edge. On Omarchy it writes a Limine drop-in and a
-   mkinitcpio drop-in, and `limine-update` then rebuilds every kernel's
-   boot image with both.
+   is not a Xeneon Edge. With Limine (Omarchy, CachyOS) it writes a Limine
+   drop-in and a mkinitcpio drop-in, and `limine-update` then rebuilds every
+   kernel's boot image with both.
 
 Then reboot. The Edge comes up as a device with the dashboard on it.
 
@@ -145,10 +143,11 @@ onto the Edge as a device.
 | `/etc/udev/rules.d/71-xeneon-edge-touch.rules` | touchscreen access for your user |
 | kernel command line | `drm.edid_firmware=<connector>:edid/xeneon-edge-nondesktop.bin`, through grubby, `/etc/kernel/cmdline` and `/etc/default/grub` |
 
-On Omarchy, the dracut file and the kernel command line rows are replaced
-by `/etc/limine-entry-tool.d/90-xeneon-edge.conf` (the argument) and
-`/etc/mkinitcpio.conf.d/90-xeneon-edge-edid.conf` (the file in the
-initramfs), and `limine-update` rebuilds the boot images.
+With Limine (Omarchy, CachyOS), the dracut file and the kernel command line
+rows are replaced by `/etc/limine-entry-tool.d/90-xeneon-edge.conf` (the
+argument) and `/etc/mkinitcpio.conf.d/90-xeneon-edge-edid.conf` (the file in
+the initramfs), and `limine-update` rebuilds the boot images.
+
 
 On GNOME, the last four rows are replaced by one: `~/.config/monitors.xml`,
 GNOME's own display settings, with the Edge set for lease. Nothing outside
@@ -174,9 +173,10 @@ To get it back for one boot:
    the next space.
 4. Press Ctrl+X to boot.
 
-On Omarchy, Limine's menu shows at boot. Pick a snapshot from before the
-install, which boots without the override, or highlight the entry, press
-`e`, delete `drm.edid_firmware=...` and press F10 to boot.
+With Limine (Omarchy, CachyOS), its menu shows at boot. Pick a snapshot from
+before the install, which boots without the override, or highlight the entry,
+press `e`, delete `drm.edid_firmware=...` and press F10 to boot.
+
 
 Then run `./edge_setup.py install` again to move the override to the Edge's
 current connector, or `./edge_setup.py uninstall` to remove it.
@@ -308,10 +308,10 @@ back when they end.
   install, or in the fallback) a Hyprland reload with the focus on the Edge
   moves those workspaces, and their windows, onto it. Set `MONITOR1` to
   your main screen in `~/.config/hypr/config/variables.lua`.
-- On Omarchy, a snapshot from before the install boots without the
-  override, and the kiosk then runs the old way. A snapper rollback can
-  leave `/etc` and the boot images out of step: run `./edge_setup.py install`
-  again after one.
+- With Limine (Omarchy, CachyOS), a snapshot from before the install boots
+  without the override, and the kiosk then runs the old way. A snapper
+  rollback can leave `/etc` and the boot images out of step: run
+  `./edge_setup.py install` again after one.
 - One Edge per computer.
 - The shim depends on how cage opens its device. A new cage or wlroots
   version could need a change to it.

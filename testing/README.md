@@ -1,0 +1,19 @@
+# Testing
+
+How device mode was tried on each setup, and what came of it. The reports
+are the evidence behind the README's status table; the handoffs are the
+instructions each test followed, written for a Claude Code session on the
+test machine that reported back to the one developing this repository.
+
+Edge serial numbers and machine ids are left out of all of them.
+
+| Report | Setup | Handoff |
+|---|---|---|
+| [REPORT-omarchy.md](REPORT-omarchy.md) | Omarchy 4.6 (Arch), Hyprland 0.57, Intel xe: device mode by hand, before the installer did Hyprland | [HANDOFF-omarchy.md](HANDOFF-omarchy.md) |
+| [REPORT-ubuntu-nvidia.md](REPORT-ubuntu-nvidia.md) | Ubuntu 26.04, GNOME 50, Intel i915 (NVIDIA hybrid laptop): by hand, and GNOME's for-lease setting (section 10) | [HANDOFF-ubuntu-nvidia.md](HANDOFF-ubuntu-nvidia.md) |
+| [REPORT-gnome-install.md](REPORT-gnome-install.md) | The same Ubuntu laptop, with the installer's GNOME path | [HANDOFF-gnome.md](HANDOFF-gnome.md) |
+| [REPORT-hyprland-install.md](REPORT-hyprland-install.md) | The same Omarchy laptop, with the installer's Limine path | [HANDOFF-hyprland.md](HANDOFF-hyprland.md) |
+| [REPORT-cachyos-hyprland.md](REPORT-cachyos-hyprland.md) | CachyOS, Hyprland 0.57, Intel i915, Limine without UKIs | [HANDOFF-cachyos.md](HANDOFF-cachyos.md) |
+
+The developer's own setup (Fedora 45, KDE Plasma 6, AMD) has run device mode
+daily since the first version; it has no report of its own.

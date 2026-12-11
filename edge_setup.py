@@ -364,7 +364,7 @@ def confirm(connector, python):
         except subprocess.TimeoutExpired:
             proc.kill()
         # Hyprland takes full screen from the kiosk on the Edge for the code
-        # window and does not give it back (REPORT-omarchy.md); restarted, it
+        # window and does not give it back (testing/REPORT-omarchy.md); restarted, it
         # places itself again. Not before the code is answered: a kiosk that
         # took full screen back would cover the code.
         run(["systemctl", "--user", "try-restart", KIOSK_UNIT], check=False,

@@ -6,15 +6,15 @@ most used CachyOS desktops for Edge Dash's maintainer: KDE Plasma (the
 default), GNOME and Hyprland. Run this once per desktop, starting with
 whichever is installed now. Each run writes its own report.
 
-The `hyprland` branch of this repository installs device mode three ways:
+The `main` branch of this repository installs device mode three ways:
 - **KDE and Hyprland:** the EDID override, put in through a Limine drop-in
   and a mkinitcpio drop-in and rebuilt by `limine-update`. This was worked
-  out on Omarchy (REPORT-omarchy.md section 3), which uses the same Limine
+  out on Omarchy (testing/REPORT-omarchy.md section 3), which uses the same Limine
   tools that CachyOS should have.
 - **GNOME 48 and later:** GNOME's own for-lease setting, with no boot changes
-  (REPORT-ubuntu-nvidia.md section 10).
+  (testing/REPORT-ubuntu-nvidia.md section 10).
 
-Read README.md, REPORT-omarchy.md and REPORT-ubuntu-nvidia.md first. They
+Read README.md, testing/REPORT-omarchy.md and testing/REPORT-ubuntu-nvidia.md first. They
 answer most questions.
 
 ## Rules
@@ -78,7 +78,7 @@ user's OK and run it again. Then check, and report each as works or not:
 - **Placement:** the kiosk lands full screen on the Edge, not on the laptop's
   screen, and the focus stays where it was. On Hyprland it shows tiled on
   the laptop for about a tenth of a second first, then moves; that is
-  expected (REPORT-hyprland-install.md, finding 2).
+  expected (testing/REPORT-hyprland-install.md, finding 2).
 - **Laptop without the Edge:** unplug the Edge, reboot and log in. The kiosk
   must not cover the laptop's screen. It waits in a small window. Plug the
   Edge in again, and it goes full screen there. Do this one now, before
@@ -103,7 +103,7 @@ user's OK and run it again. Then check, and report each as works or not:
 ## 2. Install device mode
 
 ```bash
-git clone -b hyprland https://github.com/rtylerdavis/edgedash-device ~/Projects/edgedash-device   # if not there yet
+git clone https://github.com/rtylerdavis/edgedash-device ~/Projects/edgedash-device   # if not there yet
 cd ~/Projects/edgedash-device
 ./edge_setup.py install --dry-run
 ./edge_setup.py install
@@ -136,7 +136,7 @@ cd ~/Projects/edgedash-device
   then shows the dashboard as a device. At every boot with the override,
   note whether the laptop shows its usual boot screen and any disk password
   prompt. Omarchy hung once before its disk prompt, with the laptop screen
-  off (REPORT-hyprland-install.md, finding 6). If it happens, type the disk
+  off (testing/REPORT-hyprland-install.md, finding 6). If it happens, type the disk
   password blind and press Enter, and note whether it then boots.
 - **Lease:** the kiosk log (`journalctl --user -u edge-kiosk -b`) shows
   `leased <connector> through /dev/dri/cardN`. The desktop no longer lists
@@ -164,10 +164,10 @@ cd ~/Projects/edgedash-device
     replug. Within about 2 s the launcher logs `the Edge is a device again`
     and leases it.
 - **GNOME:** do the same with the for-lease setting, using the helper from
-  REPORT-ubuntu-nvidia.md's appendix, saved: `forlease.py unlease DP-x
+  testing/REPORT-ubuntu-nvidia.md's appendix, saved: `forlease.py unlease DP-x
   --persist` (Keep Changes), then `forlease.py lease DP-x --persist`. Not the
   temporary form while the dashboard is on the lease: GNOME then cannot draw
-  on the Edge until a replug, a known GNOME bug (REPORT-gnome-install.md,
+  on the Edge until a replug, a known GNOME bug (testing/REPORT-gnome-install.md,
   finding 8).
 - **GNOME Settings:** with the dashboard on the lease, change the laptop
   screen's scale in Settings > Displays and choose Keep Changes. The Edge
@@ -195,7 +195,7 @@ one reboot, have the user check, without booting anything changed:
 - Then confirm: `status` shows nothing left, and the Edge is an ordinary
   monitor with the dashboard.
 - Write `~/edge-test/REPORT-cachyos-<desktop>.md` in the shape of
-  REPORT-omarchy.md:
+  testing/REPORT-omarchy.md:
   - environment;
   - each step, with timings;
   - the Edge Dash fixes, as works or not;

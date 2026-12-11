@@ -243,7 +243,7 @@ class LeaseClient:
         Connector names are unique only within a GPU, and after a crash
         GNOME's compositor was seen offering the Edge's connector on the
         other GPU's lease device too, where leasing it fails
-        (REPORT-ubuntu-nvidia.md). Given gpu (see gpu_of_card()), an offer
+        (testing/REPORT-ubuntu-nvidia.md). Given gpu (see gpu_of_card()), an offer
         from a device known to be another GPU does not count.
         """
         for cid, info in self.connectors.items():
@@ -308,7 +308,7 @@ def edge_is_desktop_output(connectors=None):
 
     The kernel settles that, not the desktop: without the EDID override the
     Edge's connector is not marked non-desktop, and then every compositor
-    uses it as a monitor. On the Omarchy test (REPORT-omarchy.md) the kernel's
+    uses it as a monitor. On the Omarchy test (testing/REPORT-omarchy.md) the kernel's
     flag and Hyprland's monitor list agreed every time, both ways, also right
     after a replug. Unplugged, the Edge is neither. Any connector counts, so
     an Edge moved to another port is found too.
@@ -403,7 +403,7 @@ def edge_switched_off(name, connectors=None):
     that leased it out switched it off: GNOME's does that to every output,
     the leased one included, when it blanks its screens (lock or idle), and
     never switches it back on, so cage fails every commit and never recovers
-    (REPORT-ubuntu-nvidia.md). Unplugged does not count: Hyprland keeps the
+    (testing/REPORT-ubuntu-nvidia.md). Unplugged does not count: Hyprland keeps the
     lease then, and cage picks the Edge up again on the replug.
     """
     if connectors is None:
@@ -634,7 +634,7 @@ def kiosk(cmd):
                 edge_is_device()):
             # Set for lease but not offered: GNOME after a suspend. Applying
             # its display settings again makes it offer the Edge again
-            # (REPORT-ubuntu-nvidia.md section 10).
+            # (testing/REPORT-ubuntu-nvidia.md section 10).
             log(f"GNOME has {CONNECTOR} set for lease but does not offer it; "
                 "applying its display settings again")
             try:
@@ -643,7 +643,7 @@ def kiosk(cmd):
                 log(f"could not apply GNOME's display settings again: {e}")
             reapplied = time.monotonic()
         if client.find(CONNECTOR) is not None:
-            # GNOME after a resume (REPORT-ubuntu-nvidia.md). With GNOME's
+            # GNOME after a resume (testing/REPORT-ubuntu-nvidia.md). With GNOME's
             # for-lease setting, applying it again above brings the right
             # offer, usually within the second.
             now = (f"the compositor offers {CONNECTOR} only from another GPU, where it "
@@ -817,7 +817,7 @@ class GnomeScreenSaverLock(ScreenSaverLock):
     alike, about half a second before GNOME switches every screen off, the
     Edge included (see edge_switched_off()); stopping the kiosk then and
     starting it on a new lease when it goes inactive is what brings the
-    Edge back (REPORT-ubuntu-nvidia.md).
+    Edge back (testing/REPORT-ubuntu-nvidia.md).
     """
 
     name = "org.gnome.ScreenSaver"
@@ -830,7 +830,7 @@ class HyprlandLock:
     Hyprland sends locked and unlocked whenever a client takes or lets go of
     ext-session-lock, so it works whatever the locker is. On Omarchy it is the
     only lock signal there is: no ScreenSaver.GetActive, and logind's
-    LockedHint stays false (REPORT-omarchy.md). Version 1: the notifier's
+    LockedHint stays false (testing/REPORT-omarchy.md). Version 1: the notifier's
     requests are destroy (0) and get_lock_notification (1, new_id); the
     notification's events are locked (0) and unlocked (1), with no arguments.
     """
@@ -948,7 +948,7 @@ class SleepWatch:
 
     As a suspend begins GNOME switches every screen off, the Edge included,
     and its lock signal comes only some 40 ms before the freeze
-    (REPORT-ubuntu-nvidia.md): too late to stop the kiosk. logind says
+    (testing/REPORT-ubuntu-nvidia.md): too late to stop the kiosk. logind says
     PrepareForSleep first and then waits, up to InhibitDelayMaxSec (5 s by
     default), for everyone holding a delay lock. The lock is systemd-inhibit
     running cat: release() closes cat's input once the kiosk is stopped,

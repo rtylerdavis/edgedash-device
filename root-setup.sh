@@ -152,12 +152,31 @@ limine_status() {
             rm -f "$tmp"
         done
     fi
-    # Without unified kernel images (ENABLE_UKI=no, as on CachyOS) the
-    # initramfs files sit beside the kernels.
-    find /boot -maxdepth 4 -type f -name 'initramfs-*' 2>/dev/null | sort |
+    # Without unified kernel images (ENABLE_UKI=no, as on CachyOS) the boot
+    # entries name their initramfs images in limine.conf, as module_path
+    # relative to the partition limine.conf is on; mkinitcpio's own
+    # /boot/initramfs-*.img are not what Limine boots there. Snapshot
+    # entries' older copies are left out.
+    [ -n "$conf" ] || return 0
+    local root label
+    root="$(findmnt -n -o TARGET --target "$conf" 2>/dev/null || echo /boot)"
+    limine_modules "$conf" | grep -vi history | sort -u |
         while IFS= read -r img; do
-            echo "EDID in ${img##*/}: $(lsinitcpio "$img" 2>/dev/null | grep -qF "edid/$NAME" && echo yes || echo no)"
+            [ -f "$root$img" ] || continue
+            # The kernel's folder and the file; the folder above is the
+            # machine id, which needs no showing.
+            label="${img%/*}"
+            label="${label##*/}/${img##*/}"
+            echo "EDID in $label: $(lsinitcpio "$root$img" 2>/dev/null | grep -qF "edid/$NAME" && echo yes || echo no)"
         done
+}
+
+# module_path lines of a limine.conf, as paths on its partition:
+# "module_path: boot():/abc/linux/initramfs" (Limine 8 and later) or
+# "MODULE_PATH=boot:///abc/linux/initramfs" (older).
+limine_modules() {
+    grep -iE '^[[:space:]]*module_path[[:space:]]*[:=]' "$1" |
+        sed -E 's/^[[:space:]]*[Mm][Oo][Dd][Uu][Ll][Ee]_[Pp][Aa][Tt][Hh][[:space:]]*[:=][[:space:]]*//; s#^boot\(\):##; s#^boot://##; s/[[:space:]]+$//'
 }
 
 # -- the commands ------------------------------------------------------------------

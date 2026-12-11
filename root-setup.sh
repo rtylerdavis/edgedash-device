@@ -152,6 +152,12 @@ limine_status() {
             rm -f "$tmp"
         done
     fi
+    # Without unified kernel images (ENABLE_UKI=no, as on CachyOS) the
+    # initramfs files sit beside the kernels.
+    find /boot -maxdepth 4 -type f -name 'initramfs-*' 2>/dev/null | sort |
+        while IFS= read -r img; do
+            echo "EDID in ${img##*/}: $(lsinitcpio "$img" 2>/dev/null | grep -qF "edid/$NAME" && echo yes || echo no)"
+        done
 }
 
 # -- the commands ------------------------------------------------------------------

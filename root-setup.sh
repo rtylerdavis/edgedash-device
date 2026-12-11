@@ -202,7 +202,19 @@ case "${1:-status}" in
         echo "GPU driver:              ${DRIVER:-unknown}"
         echo "firmware file:           $([ -f "$FW" ] && echo yes || echo no)"
         [ "$BOOT" = none ] || "${BOOT}_status" "$ARG" "$CONNECTOR" "$DRIVER"
-        echo "running kernel has it:   $([ -n "$CONNECTOR" ] && grep -qF -- "$ARG" /proc/cmdline && echo yes || echo no)"
+        # After an uninstall no connector is known any more, but the running
+        # kernel keeps the argument until the next boot.
+        RUNNING="$(grep -o 'drm\.edid_firmware=[^ ]*' /proc/cmdline | grep -F -- "edid/$NAME" | head -1)"
+        if [ -n "$CONNECTOR" ] && grep -qF -- "$ARG" /proc/cmdline; then
+            RUNNING=yes
+        elif [ -n "$RUNNING" ] && [ -z "$CONNECTOR" ]; then
+            RUNNING="yes, until the next boot"
+        elif [ -n "$RUNNING" ]; then
+            RUNNING="for another connector: ${RUNNING#drm.edid_firmware=}"
+        else
+            RUNNING=no
+        fi
+        echo "running kernel has it:   $RUNNING"
         echo "live parameter:          '$(cat /sys/module/drm/parameters/edid_firmware)'"
         echo "touch udev rule:         $([ -f "$UDEV_RULE" ] && echo yes || echo no)" ;;
     touch-install)

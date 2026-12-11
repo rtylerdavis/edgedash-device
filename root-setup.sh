@@ -162,21 +162,25 @@ limine_status() {
     root="$(findmnt -n -o TARGET --target "$conf" 2>/dev/null || echo /boot)"
     limine_modules "$conf" | grep -vi history | sort -u |
         while IFS= read -r img; do
-            [ -f "$root$img" ] || continue
             # The kernel's folder and the file; the folder above is the
             # machine id, which needs no showing.
             label="${img%/*}"
             label="${label##*/}/${img##*/}"
+            if [ ! -f "$root$img" ]; then
+                echo "EDID in $label: missing file"
+                continue
+            fi
             echo "EDID in $label: $(lsinitcpio "$root$img" 2>/dev/null | grep -qF "edid/$NAME" && echo yes || echo no)"
         done
 }
 
 # module_path lines of a limine.conf, as paths on its partition:
 # "module_path: boot():/abc/linux/initramfs" (Limine 8 and later) or
-# "MODULE_PATH=boot:///abc/linux/initramfs" (older).
+# "MODULE_PATH=boot:///abc/linux/initramfs" (older), without the "#<hash>"
+# that ENABLE_VERIFICATION adds (CachyOS).
 limine_modules() {
     grep -iE '^[[:space:]]*module_path[[:space:]]*[:=]' "$1" |
-        sed -E 's/^[[:space:]]*[Mm][Oo][Dd][Uu][Ll][Ee]_[Pp][Aa][Tt][Hh][[:space:]]*[:=][[:space:]]*//; s#^boot\(\):##; s#^boot://##; s/[[:space:]]+$//'
+        sed -E 's/^[[:space:]]*[Mm][Oo][Dd][Uu][Ll][Ee]_[Pp][Aa][Tt][Hh][[:space:]]*[:=][[:space:]]*//; s#^boot\(\):##; s#^boot://##; s/#.*$//; s/[[:space:]]+$//'
 }
 
 # -- the commands ------------------------------------------------------------------

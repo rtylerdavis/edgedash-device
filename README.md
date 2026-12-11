@@ -292,6 +292,10 @@ back when they end.
   and push notification popups half off the screen. Restarting Plasma
   (`systemctl --user restart plasma-plasmashell.service`) or a reboot fixes
   it.
+- On Hyprland, with the Edge as an ordinary monitor (device mode off or
+  fallen back), plugging the Edge in can pull the focus and the pointer to
+  the dashboard, a race with the desktop's own handling of a new monitor
+  (seen on Omarchy about 5 times in 8). Device mode never sees it.
 - On Omarchy, a snapshot from before the install boots without the
   override, and the kiosk then runs the old way. A snapper rollback can
   leave `/etc` and the boot images out of step: run `./edge_setup.py install`

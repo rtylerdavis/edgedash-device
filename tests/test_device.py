@@ -2,6 +2,7 @@
 
 import pathlib
 import signal
+import subprocess
 import sys
 import time
 import unittest
@@ -105,6 +106,37 @@ class Ordinary(unittest.TestCase):
         self.assertIsNone(dev.run_ordinary(["sleep", "30"]))
         self.assertLess(time.monotonic() - started, 5)
         self.assertEqual(len(checks), 3)
+
+
+class StopChild(unittest.TestCase):
+    """stop_child() with a real child that ignores SIGTERM, like a hung cage."""
+
+    def setUp(self):
+        self.logged = []
+        self.addCleanup(setattr, dev, "log", dev.log)
+        dev.log = self.logged.append
+
+    def test_killed_after_the_given_seconds(self):
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import signal, time; "
+             "signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); "
+             "time.sleep(30)"], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(child.stdout.close)
+        self.assertEqual(child.stdout.readline().strip(), "ready")
+        started = time.monotonic()
+        dev.stop_child(child, "cage", 0.3)
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(child.returncode, -signal.SIGKILL)
+        self.assertEqual(self.logged, ["cage did not stop within 0.3 s; killing it"])
+
+    def test_a_child_that_stops_is_not_killed(self):
+        child = subprocess.Popen(["sleep", "30"])
+        dev.stop_child(child, "cage", 5)
+        self.assertEqual(child.returncode, -signal.SIGTERM)
+        self.assertEqual(self.logged, [])
+
+    def test_a_revoked_lease_waits_less(self):
+        self.assertLess(dev.CAGE_REVOKED_STOP_SECONDS, dev.CAGE_STOP_SECONDS)
 
 
 class RefusedLease(unittest.TestCase):

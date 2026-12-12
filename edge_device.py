@@ -98,6 +98,12 @@ FALLBACK_SETTLE_SECONDS = 4
 # How long cage, or the kiosk run the old way, gets to stop after SIGTERM
 # before it is killed.
 CAGE_STOP_SECONDS = 10
+# The same once the compositor has revoked the lease. cage has nothing left to
+# drive then, and it can hang on the vanished connector ("Failed to disable
+# CRTC") until killed. On a CachyOS laptop that was every replug: the Edge
+# drops out for half a second right after connecting, so KWin revokes the
+# lease as soon as it is granted.
+CAGE_REVOKED_STOP_SECONDS = 2
 # How long the Edge may read as switched off under cage before the kiosk starts
 # again on a new lease (see edge_switched_off()).
 SWITCHED_OFF_SECONDS = 10
@@ -441,8 +447,8 @@ def blank(fd):
     log(f"switched {CONNECTOR} off")
 
 
-def stop_child(child, what):
-    """SIGTERM, and SIGKILL if child has not gone within CAGE_STOP_SECONDS.
+def stop_child(child, what, seconds=CAGE_STOP_SECONDS):
+    """SIGTERM, and SIGKILL if child has not gone within seconds.
 
     cage was once seen to take longer than that once KWin had revoked the
     lease (the Edge unplugged, the kiosk inside trying to reconnect, see
@@ -451,9 +457,9 @@ def stop_child(child, what):
     """
     child.terminate()
     try:
-        child.wait(timeout=CAGE_STOP_SECONDS)
+        child.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
-        log(f"{what} did not stop within {CAGE_STOP_SECONDS} s; killing it")
+        log(f"{what} did not stop within {seconds} s; killing it")
         child.kill()
         child.wait()
 
@@ -529,8 +535,8 @@ def run_on_lease(client, conn, cmd):
     child = subprocess.Popen(["cage", "-d", "--", "env", *unset, *cmd], env=env, pass_fds=(fd,))
     # fd stays open here so the output can be switched off once cage is gone.
 
-    def stop_cage():
-        stop_child(child, "cage")
+    def stop_cage(seconds=CAGE_STOP_SECONDS):
+        stop_child(child, "cage", seconds)
 
     def stop(signum, _frame):
         stop_cage()
@@ -558,7 +564,7 @@ def run_on_lease(client, conn, cmd):
             # KWin revokes the lease when the Edge is unplugged or switched
             # off. Hyprland keeps it, and cage follows the replug itself.
             log("the compositor revoked the lease; stopping cage")
-            stop_cage()
+            stop_cage(CAGE_REVOKED_STOP_SECONDS)
             return 1
         if edge_is_desktop_output():
             # The override is gone (cleared, then a replug) and the desktop

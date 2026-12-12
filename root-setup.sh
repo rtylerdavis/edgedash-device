@@ -46,6 +46,17 @@ driver_of() {
     done
 }
 
+# A directory install made, once uninstall has emptied it. Not one a package
+# owns (mkinitcpio's conf.d, dracut's): the package manager keeps track of
+# those.
+remove_empty_dir() {
+    local dir="$1"
+    [ -d "$dir" ] && [ -z "$(ls -A "$dir")" ] || return 0
+    if command -v pacman >/dev/null && pacman -Qqo "$dir" >/dev/null 2>&1; then return 0; fi
+    if command -v rpm >/dev/null && rpm -qf "$dir" >/dev/null 2>&1; then return 0; fi
+    rmdir "$dir"
+}
+
 # -- fedora: grubby and dracut ---------------------------------------------------
 
 # The GPU driver reads the EDID as soon as it loads, which on Fedora is
@@ -128,6 +139,7 @@ limine_install() {
 
 limine_uninstall() {
     rm -f "$MKINITCPIO_CONF" "$LIMINE_CONF"
+    remove_empty_dir "$(dirname "$LIMINE_CONF")"
     echo "rebuilding the boot entries and images (limine-update, takes a minute)"
     limine-update
 }
@@ -208,6 +220,7 @@ case "${1:-status}" in
     uninstall)
         [ "$BOOT" = none ] || "${BOOT}_uninstall"
         rm -f "$FW" "$UDEV_RULE"
+        remove_empty_dir "$(dirname "$FW")"
         udevadm control --reload
         # One NUL byte, not an empty string: a parameter in sysfs only changes
         # on a write, and printf '' writes nothing.

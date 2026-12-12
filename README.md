@@ -25,9 +25,10 @@ anything not in the table.
 | Ubuntu 26.04 | GNOME 50 | Intel (i915), NVIDIA hybrid laptop | GNOME's for-lease setting | works | [gnome-install](testing/REPORT-gnome-install.md) |
 | Omarchy 4.6 (Arch) | Hyprland 0.57 | Intel (xe) | EDID override, Limine and mkinitcpio | works | [hyprland-install](testing/REPORT-hyprland-install.md) |
 | CachyOS | Hyprland 0.57 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-hyprland](testing/REPORT-cachyos-hyprland.md) |
+| CachyOS | KDE Plasma 6.8 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-kde](testing/REPORT-cachyos-kde.md) |
 
-Next to try: CachyOS with KDE Plasma and with GNOME, Fedora Workstation
-(GNOME), Bazzite, and an NVIDIA card driving the Edge. Earlier rounds, done
+Next to try: CachyOS with GNOME, Fedora Workstation (GNOME), Bazzite, and
+an NVIDIA card driving the Edge. Earlier rounds, done
 by hand before the installer covered them, are in [testing/](testing/).
 
 The installer handles:
@@ -146,7 +147,10 @@ onto the Edge as a device.
 With Limine (Omarchy, CachyOS), the dracut file and the kernel command line
 rows are replaced by `/etc/limine-entry-tool.d/90-xeneon-edge.conf` (the
 argument) and `/etc/mkinitcpio.conf.d/90-xeneon-edge-edid.conf` (the file in
-the initramfs), and `limine-update` rebuilds the boot images.
+the initramfs), and `limine-update` rebuilds the boot images. Your own kernel
+arguments belong in `/etc/default/limine` the same way: one typed into
+`/boot/limine.conf` by hand is lost the next time that file is written
+again, which package updates do.
 
 
 On GNOME, the last four rows are replaced by one: `~/.config/monitors.xml`,

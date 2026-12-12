@@ -14,6 +14,7 @@ Edge serial numbers and machine ids are left out of all of them.
 | [REPORT-gnome-install.md](REPORT-gnome-install.md) | The same Ubuntu laptop, with the installer's GNOME path | [HANDOFF-gnome.md](HANDOFF-gnome.md) |
 | [REPORT-hyprland-install.md](REPORT-hyprland-install.md) | The same Omarchy laptop, with the installer's Limine path | [HANDOFF-hyprland.md](HANDOFF-hyprland.md) |
 | [REPORT-cachyos-hyprland.md](REPORT-cachyos-hyprland.md) | CachyOS, Hyprland 0.57, Intel i915, Limine without UKIs | [HANDOFF-cachyos.md](HANDOFF-cachyos.md) |
+| [REPORT-cachyos-kde.md](REPORT-cachyos-kde.md) | The same CachyOS laptop, KDE Plasma 6.8 | [HANDOFF-cachyos.md](HANDOFF-cachyos.md) |
 
 The developer's own setup (Fedora 45, KDE Plasma 6, AMD) has run device mode
 daily since the first version; it has no report of its own.

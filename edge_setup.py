@@ -17,7 +17,7 @@ elsewhere.
 
 On KDE and Hyprland the Edge is kept out of the desktop by an EDID override
 from boot on, set up with Fedora's grubby and dracut or with Limine and
-mkinitcpio (Omarchy); on GNOME 48 and later by GNOME's own for-lease
+mkinitcpio (Omarchy, CachyOS); on GNOME 48 and later by GNOME's own for-lease
 setting, with no boot changes (edge_mutter.py).
 
 Standard library only, and on GNOME PyGObject. See README.md.
@@ -54,7 +54,7 @@ FILES = ("edge_device.py", "edge_hw.py", "edge_mutter.py", "edge_setup.py", "ide
 #: The desktops it knows, and what has been tried: for the EDID override the
 #: desktop and its boot side, for GNOME the desktop alone.
 DESKTOPS = {"kde": "KDE Plasma", "hyprland": "Hyprland", "gnome": "GNOME"}
-TRIED = {("kde", "fedora"), ("hyprland", "limine"), ("gnome", None)}
+TRIED = {("kde", "fedora"), ("kde", "limine"), ("hyprland", "limine"), ("gnome", None)}
 #: Commands each desktop needs (gdbus for the lock watcher's signals).
 COMMANDS = {"kde": ("cage", "gcc", "gdbus", "kwriteconfig6", "kreadconfig6", "sudo", "systemctl"),
             "hyprland": ("cage", "gcc", "gdbus", "sudo", "systemctl"),

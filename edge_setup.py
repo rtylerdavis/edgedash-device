@@ -483,6 +483,27 @@ def gnome_saved_for_lease(connector, state):
     return edge_mutter.saved_for_lease(text, connector, [m[0][0] for m in state[1]])
 
 
+def gnome_edge_for_lease():
+    """The connector GNOME has the Edge set for lease on now, or None. Not
+    always the drop-in's: GNOME keeps the setting per set of monitors."""
+    try:
+        state = edge_mutter.current_state()
+    except edge_mutter.MutterError as e:
+        raise SetupError(f"Cannot ask GNOME about its displays: {e}") from e
+    return next((spec[0] for spec in edge_mutter.for_lease_specs(state)
+                 if "XENEON EDGE" in spec[2]), None)
+
+
+def gnome_saved_for_lease_elsewhere(connector=None):
+    """The connectors other than connector that monitors.xml keeps the Edge
+    for lease on, for other sets of monitors."""
+    try:
+        text = MONITORS_XML.read_text()
+    except OSError:
+        return []
+    return [n for n in edge_mutter.saved_for_lease_anywhere(text) if n != connector]
+
+
 def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
     """Set connector for lease (on) or back in the layout, saved, and wait for
     the user to keep it in GNOME's prompt.
@@ -652,8 +673,9 @@ def uninstall():
         # The lease goes back before GNOME is asked to take the Edge into the
         # layout again, at 100%.
         run(["systemctl", "--user", "stop", KIOSK_UNIT], check=False)
-        if connector and gnome_for_lease(connector):
-            keep_gnome_setting(connector, False)
+        leased = gnome_edge_for_lease()
+        if leased:
+            keep_gnome_setting(leased, False)
     for path in (LOCK_UNIT, DROPIN):
         path.unlink(missing_ok=True)
     try:
@@ -682,6 +704,12 @@ def uninstall():
     say()
     if method == "mutter":
         say("Removed. The Edge is an ordinary monitor again.")
+        elsewhere = gnome_saved_for_lease_elsewhere()
+        if elsewhere:
+            say(f"GNOME still keeps the Edge for lease on {', '.join(elsewhere)}, from "
+                "another port or set of monitors, so plugged in that way it stays dark. "
+                "Plug it in that way and switch it on in Settings > Displays, which saves "
+                "it as an ordinary monitor.")
     else:
         say("Removed. Reboot, and the Edge is an ordinary monitor again.")
     return 0
@@ -692,6 +720,7 @@ def status():
         return run(["systemctl", "--user", *args], check=False, capture_output=True).stdout.strip()
 
     method = installed_method()
+    connector = dropin_settings(DROPIN.read_text()).get("EDGE_CONNECTOR") if method else None
     active = edge_hw.active_override()
     say(f"method:                {method or 'not installed'}"
         + {"mutter": " (GNOME's for-lease setting)", "edid": " (EDID override)"}.get(method, ""))
@@ -719,6 +748,11 @@ def status():
                 + (", non-desktop" if c["nondesktop"] else "")
                 + (", override active" if c["name"] == active else "")
                 + (", set for lease in GNOME" if for_lease else ""))
+            if c["edge"] and connector and c["name"] != connector:
+                say(f"  device mode is set up for {connector}, and the Edge is on "
+                    f"{c['name']}: the launcher leases it there if it is offered, and "
+                    "otherwise shows the dashboard as a window; ./edge_setup.py install "
+                    f"moves device mode to {c['name']}")
             if gnome_state and c["edge"]:
                 if edge_mutter.switched_off(gnome_state, c["name"]):
                     say(f"  GNOME has {c['name']} switched off, not set for lease (saving a "
@@ -728,6 +762,10 @@ def status():
                     say(f"  {MONITORS_XML} does not keep {c['name']} for lease, so it is "
                         "lost at the next login until the launcher sets it again; "
                         "./edge_setup.py install saves it")
+    elsewhere = gnome_saved_for_lease_elsewhere(connector) if gnome_state else []
+    if elsewhere:
+        say(f"{MONITORS_XML} also keeps the Edge for lease on {', '.join(elsewhere)}, from "
+            "another port or set of monitors; the launcher leases it there too")
     part = ["bash", str(HERE / "root-setup.sh"), "touch-status" if method == "mutter" else "status"]
     if not sys.stdin.isatty() and run(["sudo", "-n", "true"], check=False,
                                       capture_output=True).returncode != 0:

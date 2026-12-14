@@ -342,6 +342,28 @@ def edge_moved_to(connectors=None):
     return found[0]
 
 
+def follow_moved_edge(client):
+    """Lease the Edge on the connector it is on when that one is offered too.
+
+    GNOME keeps its for-lease setting per set of monitors, so after install
+    moved device mode to another port, the Edge back in the old one is still
+    set for lease there, and nothing took the lease: the Edge stayed dark
+    (Fedora round). Whatever the compositor offers for leasing is kept out of
+    the desktop, so an Edge offered on another connector is device mode's to
+    take. CONNECTOR follows it for this run; the next one starts from the
+    drop-in again. True when it moved.
+    """
+    global CONNECTOR
+    moved = edge_moved_to()
+    if moved is None or client.find(moved, gpu_of_card(edge_card(moved))) is None:
+        return False
+    log(f"the Edge is on {moved} and offered for leasing there, while device mode is "
+        f"set up for {CONNECTOR}; leasing it on {moved}. ./edge_setup.py install "
+        f"moves device mode to {moved}")
+    CONNECTOR = moved
+    return True
+
+
 def how_kept_out(on):
     """What keeps the Edge out of the desktop, for the log."""
     if METHOD == "mutter":
@@ -638,6 +660,8 @@ def kiosk(cmd):
             continue
         if client is None:
             client = LeaseClient()
+        if follow_moved_edge(client):
+            waiting = None
         conn = client.find(CONNECTOR, gpu_of_card(edge_card(CONNECTOR)))
         if conn is not None:
             try:
@@ -659,11 +683,11 @@ def kiosk(cmd):
             continue
         if METHOD == "mutter" and (
                 reapplied is None or time.monotonic() - reapplied >= REAPPLY_SECONDS) and (
-                edge_is_device()):
+                kept := mutter_which(edge_mutter.is_for_lease, edge_hw.connectors())):
             # Set for lease but not offered: GNOME after a suspend. Applying
             # its display settings again makes it offer the Edge again
             # (testing/REPORT-ubuntu-nvidia.md section 10).
-            log(f"GNOME has {CONNECTOR} set for lease but does not offer it; "
+            log(f"GNOME has {kept} set for lease but does not offer it; "
                 "applying its display settings again")
             try:
                 edge_mutter.reapply()

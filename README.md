@@ -192,6 +192,13 @@ port the Edge is an ordinary monitor again, so the code is shown there; the
 old kernel argument is replaced. On GNOME the for-lease setting belongs to
 the port too, so the same applies.
 
+GNOME keeps the setting for each set of monitors, and moving on leaves the
+old port's in place: back in the old port, the Edge is still set for lease
+there. The launcher leases it on whichever port it is offered, so device
+mode works in both, and `status` names the old one. Uninstall says when the
+old port's setting is left: plug the Edge in there and switch it on in
+Settings > Displays.
+
 ## Uninstall
 
 ```bash

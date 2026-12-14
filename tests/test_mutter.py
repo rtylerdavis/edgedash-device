@@ -102,6 +102,27 @@ class SwitchedOff(unittest.TestCase):
         self.assertFalse(mutter.saved_for_lease("not xml", "DP-2", ["eDP-1", "DP-2"]))
 
 
+class SavedAnywhere(unittest.TestCase):
+    def test_every_configuration_counts(self):
+        # Device mode moved from DP-2 to DP-1: GNOME keeps both sets' configurations.
+        moved = SAVED.replace(
+            "<disabled><monitorspec><connector>HDMI-1</connector></monitorspec></disabled>",
+            "<forlease><monitorspec><connector>DP-1</connector></monitorspec></forlease>")
+        self.assertEqual(mutter.saved_for_lease_anywhere(moved), ["DP-1", "DP-2"])
+        self.assertEqual(mutter.saved_for_lease_anywhere(SAVED), ["DP-2"])
+
+    def test_only_the_edge(self):
+        headset = SAVED.replace(
+            "<connector>DP-2</connector>",
+            "<connector>DP-2</connector><vendor>VRH</vendor><product>Headset</product>")
+        self.assertEqual(mutter.saved_for_lease_anywhere(headset), [])
+        edge = SAVED.replace(
+            "<connector>DP-2</connector>",
+            "<connector>DP-2</connector><vendor>CRX</vendor><product>XENEON EDGE</product>")
+        self.assertEqual(mutter.saved_for_lease_anywhere(edge), ["DP-2"])
+        self.assertEqual(mutter.saved_for_lease_anywhere("not xml"), [])
+
+
 class LauncherAsksGnome(unittest.TestCase):
     EDGE_PLUGGED = [{"name": "eDP-1", "connected": True, "edge": False, "nondesktop": False},
                     {"name": "DP-2", "connected": True, "edge": True, "nondesktop": False}]

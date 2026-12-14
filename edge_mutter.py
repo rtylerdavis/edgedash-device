@@ -75,6 +75,26 @@ def saved_for_lease(xml_text, connector, connectors):
     return False
 
 
+def saved_for_lease_anywhere(xml_text, model="XENEON EDGE"):
+    """The connectors monitors.xml keeps an Edge for lease on, in any of its
+    configurations. GNOME saves one per set of monitors, so an Edge set for
+    lease on one port stays so for that set after device mode moved to
+    another port (Fedora round)."""
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except ElementTree.ParseError:
+        return []
+    found = set()
+    for kept in root.iter("forlease"):
+        for spec in kept.iter("monitorspec"):
+            product = spec.findtext("product")
+            if product is not None and model not in product:
+                continue
+            if spec.findtext("connector"):
+                found.add(spec.findtext("connector"))
+    return sorted(found)
+
+
 def for_lease_specs(state):
     return [tuple(m[0]) for m in state[1] if m[2].get("is-for-lease")]
 

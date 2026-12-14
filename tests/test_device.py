@@ -75,6 +75,48 @@ class MovedTo(unittest.TestCase):
         self.assertIsNone(dev.edge_moved_to([conn("eDP-1"), conn("HDMI-A-1")]))
 
 
+class FollowMoved(unittest.TestCase):
+    class Client:
+        def __init__(self, offered):
+            self.offered = offered
+
+        def find(self, name, gpu=None):
+            return 7 if name in self.offered else None
+
+    def setUp(self):
+        self._connector, self._connectors, self._log = (
+            dev.CONNECTOR, dev.edge_hw.connectors, dev.log)
+        dev.CONNECTOR = "DP-1"
+        self.logged = []
+        dev.log = self.logged.append
+
+    def tearDown(self):
+        dev.CONNECTOR, dev.edge_hw.connectors, dev.log = (
+            self._connector, self._connectors, self._log)
+
+    def plug(self, name):
+        dev.edge_hw.connectors = lambda: [conn("eDP-1"), conn(name, edge=True)]
+
+    def test_offered_on_the_old_port_it_is_leased_there(self):
+        # Fedora round: install moved device mode to DP-1, and GNOME still
+        # kept the Edge for lease on DP-2, its old port.
+        self.plug("DP-2")
+        self.assertTrue(dev.follow_moved_edge(self.Client({"DP-2"})))
+        self.assertEqual(dev.CONNECTOR, "DP-2")
+        self.assertIn("install moves device mode to DP-2", self.logged[0])
+
+    def test_not_offered_there_it_waits_as_before(self):
+        self.plug("DP-2")
+        self.assertFalse(dev.follow_moved_edge(self.Client(set())))
+        self.assertEqual(dev.CONNECTOR, "DP-1")
+
+    def test_on_its_own_connector_nothing_changes(self):
+        self.plug("DP-1")
+        self.assertFalse(dev.follow_moved_edge(self.Client({"DP-1"})))
+        self.assertEqual(dev.CONNECTOR, "DP-1")
+        self.assertEqual(self.logged, [])
+
+
 class SwitchedOff(unittest.TestCase):
     def test_on_is_fine(self):
         self.assertFalse(dev.edge_switched_off("DP-2", [conn("DP-2", edge=True, nondesktop=True)]))

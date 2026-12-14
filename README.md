@@ -26,9 +26,10 @@ anything not in the table.
 | Omarchy 4.6 (Arch) | Hyprland 0.57 | Intel (xe) | EDID override, Limine and mkinitcpio | works | [hyprland-install](testing/REPORT-hyprland-install.md) |
 | CachyOS | Hyprland 0.57 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-hyprland](testing/REPORT-cachyos-hyprland.md) |
 | CachyOS | KDE Plasma 6.8 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-kde](testing/REPORT-cachyos-kde.md) |
+| Fedora 45 Workstation | GNOME 51 | Intel (i915) | GNOME's for-lease setting | works | [fedora-gnome](testing/REPORT-fedora-gnome.md) |
 
-Next to try: CachyOS with GNOME, Fedora Workstation (GNOME), Bazzite, and
-an NVIDIA card driving the Edge. Earlier rounds, done
+Next to try: CachyOS with GNOME, Bazzite, and an NVIDIA card driving the
+Edge. Earlier rounds, done
 by hand before the installer covered them, are in [testing/](testing/).
 
 The installer handles:
@@ -282,22 +283,29 @@ back when they end.
   the Edge on. GNOME says when it blanks its screens, and the Edge goes dark
   with them.
 - On GNOME, the login screen does not read your display settings, so it
-  shows on the Edge like on any monitor, and touches there go to it.
-- After a suspend GNOME stops offering the Edge for leasing (a GNOME bug).
-  The launcher applies GNOME's display settings again, which brings it back
-  within a few seconds.
+  shows on the Edge like on any monitor, and it has its own touchscreen
+  mapping: on Fedora a tap on the Edge acted on the laptop's screen.
+- After a suspend GNOME 50 stops offering the Edge for leasing (a GNOME
+  bug; GNOME 51 on Fedora kept offering it). The launcher applies GNOME's
+  display settings again, which brings it back within a few seconds.
 - **Saving any change in GNOME Settings > Displays drops the for-lease
   setting.** Settings shows the Edge as disabled and saves it that way, so
   device mode would end, with the Edge frozen on its last picture. The
   launcher notices and sets the Edge for lease again, not saved, once
   GNOME's Keep Changes prompt is over, so the dashboard is back about half a
-  minute after the change. It does so again at each login.
+  minute after the change; in that half minute touches on the Edge act on
+  the main screen. It does so again at each login.
   `./edge_setup.py status` says when the saved settings have lost it, and
   `./edge_setup.py install` saves it again (choose Keep Changes).
-- On GNOME, taking the Edge out of the lease without saving it, while the
-  dashboard runs on it, leaves GNOME unable to draw on the Edge until it is
-  replugged (a GNOME bug). The installer's uninstall stops the dashboard
-  first, so it does not run into this.
+- On GNOME, taking the Edge out of the lease while the dashboard runs on it
+  leaves GNOME unable to draw on the Edge (a GNOME bug). On GNOME 50 that
+  happened only without saving it, and a replug fixed it; on GNOME 51 it
+  happens saved too, and the Edge stays black until it is set for lease
+  again. The installer's uninstall stops the dashboard first, so it does
+  not run into this.
+- On Fedora Workstation, installing cage and gcc with dnf cancels an update
+  GNOME Software has queued for the next restart; start it again from
+  Software's Updates page.
 - After the Edge moves in or out of the desktop (first setup, fallback,
   replugging while the override is off), Plasma can keep a stale screen edge
   and push notification popups half off the screen. Restarting Plasma

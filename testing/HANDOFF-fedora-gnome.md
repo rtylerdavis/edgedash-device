@@ -69,6 +69,16 @@ works or not:
   qt6-qtbase`).
 - **Placement:** the kiosk lands full screen on the Edge, not on the laptop's
   screen.
+- **Touch:** the installer's "Window rule" step now binds the Edge's
+  touchscreen to the Edge, which is new and untried on GNOME. It should log
+  `touchscreen bound to the Edge`, and a tap on the dashboard should reach
+  it, not the laptop's screen (on Ubuntu touch went to the laptop). GNOME
+  keeps the binding with the Edge's serial, so check it without printing it:
+  `gsettings get
+  org.gnome.desktop.peripherals.touchscreen:/org/gnome/desktop/peripherals/touchscreens/27c0:0859/
+  output | grep -c 'XENEON EDGE'` prints 1. `scripts/window-rule.sh` run
+  again says `already bound`. Log out and in: touch still reaches the Edge.
+  If the step logged anything else, send the desktop session its lines.
 - **Laptop without the Edge:** unplug the Edge, reboot and log in. The kiosk
   must not cover the laptop's screen; it waits in a small window. Plug the
   Edge in again, and it goes full screen there.
@@ -145,8 +155,8 @@ draw on the Edge until a replug, a known GNOME bug
 (testing/REPORT-gnome-install.md, finding 8).
 
 - **To an ordinary monitor:** after about 4 s the launcher runs the kiosk
-  the old way, full screen on the Edge (not on the laptop). Note where touch
-  goes.
+  the old way, full screen on the Edge (not on the laptop). Touch should
+  reach the dashboard, through the binding from step 1.
 - **Back to the lease:** the launcher logs `the Edge is a device again` and
   leases it within a few seconds.
 - **GNOME Settings:** with the dashboard on the lease, change the laptop

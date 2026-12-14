@@ -95,7 +95,7 @@ Homebrew, which installs it without a reboot (`brew install gh`, then
 ```bash
 gh repo clone rtylerdavis/edgedash-device ~/Projects/edgedash-device
 cd ~/Projects/edgedash-device
-python3 -I -m unittest discover -s tests   # 79 pass on the desktop
+python3 -I -m unittest discover -s tests   # 82 pass on the desktop
 ./edge_setup.py install --dry-run
 ```
 
@@ -122,7 +122,18 @@ git clone -b test/device-mode-round https://github.com/rtylerdavis/EdgeDisplayWi
   whether it used Fedora's PySide6 or PyPI's.
 
 Then check, as an ordinary monitor:
-- the dashboard fills the Edge, and touch works on it;
+- the dashboard fills the Edge;
+- **touch:** the installer's "Window rule" step now binds the Edge's
+  touchscreen to the Edge, which is new and untried on KDE. It should log
+  `touchscreen bound to the Edge (DP-x)`, and a tap on the dashboard should
+  reach it, not the laptop's screen. System Settings > Touchscreen should
+  show the Edge as the target display. `scripts/window-rule.sh` run again
+  says `already bound`. Log out and in: touch still reaches the Edge, and
+  `grep -A4 '10176' ~/.config/kcminputrc` shows what KWin kept (send that
+  group; it holds no serial). If the step logged anything else, send the
+  desktop session its lines, plus `busctl --user introspect org.kde.KWin
+  /org/kde/KWin/InputDevice/eventN org.kde.KWin.InputDevice` for the
+  touchscreen's node (`libinput list-devices` names it);
 - the heartbeat strip shows its clock and connection dot;
 - `./edge_setup.py install --dry-run` again: what it says now that Edge
   Dash, cage and gcc are here.

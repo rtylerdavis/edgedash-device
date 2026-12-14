@@ -32,7 +32,8 @@ questions.
   Edge, sudo asks for the password, and GNOME asks to keep the display
   settings. Claude Code's `!` gives it no input, so the user runs `install`
   and `uninstall` in a terminal, under `script -q ~/edge-test/<name>.log` so
-  you can read what happened.
+  you can read what happened. Fedora Workstation comes without `script`:
+  it is in `util-linux-script`.
 - When the desktop session pushes a fix during the test, `git pull` and then
   `./edge_setup.py update`. The drop-in runs the copy in
   `~/.local/share/edge-device`, not the clone, and `update` refreshes it

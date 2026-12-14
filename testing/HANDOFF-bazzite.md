@@ -36,10 +36,11 @@ testing/HANDOFF-omarchy.md first.
 - Bazzite stages its own updates in the background. If `rpm-ostree status`
   shows a pending deployment you did not make, tell the desktop session
   before going on.
-- The desktop session that wrote this is `edgedash-device-4b` on its own
-  machine. From another machine it shows under its Remote Control title
-  instead, so if `ListAgents` has no `edgedash-device-4b`, ask the user which
-  session it is. Once it has messaged you, reply to that message's sender.
+- The desktop session that wrote this messages you first, once the user
+  tells it this session is running with Remote Control on. Don't look for it
+  by name: its name on its own machine is not the one other machines see.
+  Reply to its message's sender. If nothing has come by the end of step 0,
+  ask the user to tell the desktop session.
   Send it a short note after each numbered step. Report problems as you find
   them, not at the end. If it cannot be reached, carry on and keep notes in
   ~/edge-test/notes.md.

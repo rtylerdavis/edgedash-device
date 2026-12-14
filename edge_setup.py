@@ -762,7 +762,10 @@ def status():
                     say(f"  {MONITORS_XML} does not keep {c['name']} for lease, so it is "
                         "lost at the next login until the launcher sets it again; "
                         "./edge_setup.py install saves it")
-    elsewhere = gnome_saved_for_lease_elsewhere(connector) if gnome_state else []
+    # An Edge plugged in on one of them has its own line above.
+    here = {c["name"] for c in edge_hw.connectors() if c["connected"] and c["edge"]}
+    elsewhere = ([n for n in gnome_saved_for_lease_elsewhere(connector) if n not in here]
+                 if gnome_state else [])
     if elsewhere:
         say(f"{MONITORS_XML} also keeps the Edge for lease on {', '.join(elsewhere)}, from "
             "another port or set of monitors; the launcher leases it there too")

@@ -124,6 +124,9 @@ git clone -b test/device-mode-round https://github.com/rtylerdavis/EdgeDisplayWi
 
 Then check, as an ordinary monitor:
 - the dashboard fills the Edge;
+- **scale:** the same step sets the Edge to 100 % if Plasma scaled it, and
+  logs a `scale:` line (on CachyOS, Plasma already had it at 100 %). Send
+  that line, and check the kiosk log says `placed on DP-x 2560x720`;
 - **touch:** the installer's "Window rule" step now binds the Edge's
   touchscreen to the Edge, which is new and untried on KDE. It should log
   `touchscreen bound to the Edge (DP-x)`, and a tap on the dashboard should

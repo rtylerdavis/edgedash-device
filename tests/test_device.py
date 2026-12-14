@@ -52,6 +52,29 @@ class DesktopOutput(unittest.TestCase):
         self.assertFalse(dev.edge_is_desktop_output([conn("eDP-1"), conn("HDMI-A-1")]))
 
 
+class MovedTo(unittest.TestCase):
+    def setUp(self):
+        self._connector = dev.CONNECTOR
+        dev.CONNECTOR = "DP-2"
+
+    def tearDown(self):
+        dev.CONNECTOR = self._connector
+
+    def test_on_its_own_connector_it_has_not_moved(self):
+        self.assertIsNone(dev.edge_moved_to(
+            [conn("DP-1", connected=False), conn("DP-2", edge=True)]))
+
+    def test_on_another_connector_that_one_is_named(self):
+        # A Meteor Lake laptop's USB-C port gave the Edge DP-1 after a replug,
+        # where device mode was set up for DP-2 (Fedora round).
+        self.assertEqual(dev.edge_moved_to(
+            [conn("eDP-1"), conn("DP-1", edge=True), conn("DP-2", connected=False)]), "DP-1")
+
+    def test_unplugged_or_another_monitor_is_not_a_move(self):
+        self.assertIsNone(dev.edge_moved_to([conn("eDP-1"), conn("DP-1", connected=False)]))
+        self.assertIsNone(dev.edge_moved_to([conn("eDP-1"), conn("HDMI-A-1")]))
+
+
 class SwitchedOff(unittest.TestCase):
     def test_on_is_fine(self):
         self.assertFalse(dev.edge_switched_off("DP-2", [conn("DP-2", edge=True, nondesktop=True)]))

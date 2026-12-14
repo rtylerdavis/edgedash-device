@@ -326,6 +326,22 @@ def edge_is_desktop_output(connectors=None):
     return any(c["connected"] and c["edge"] and not c["nondesktop"] for c in connectors)
 
 
+def edge_moved_to(connectors=None):
+    """The connector a plugged-in Edge is on when that is not CONNECTOR, or None.
+
+    Device mode is set up for one connector: the drop-in names it, GNOME's
+    monitors.xml keeps it for lease by its name, and the EDID override is
+    given per connector. An Edge that comes back on another one is an
+    ordinary monitor there until install moves device mode along.
+    """
+    if connectors is None:
+        connectors = edge_hw.connectors()
+    found = [c["name"] for c in connectors if c["connected"] and c["edge"]]
+    if not found or CONNECTOR in found:
+        return None
+    return found[0]
+
+
 def how_kept_out(on):
     """What keeps the Edge out of the desktop, for the log."""
     if METHOD == "mutter":
@@ -607,8 +623,14 @@ def kiosk(cmd):
             time.sleep(FALLBACK_SETTLE_SECONDS)
             if not edge_is_desktop_output():
                 continue
-            log(f"the Edge is an ordinary monitor ({how_kept_out(False)}); "
-                "running the kiosk the old way")
+            moved = edge_moved_to()
+            if moved:
+                log(f"the Edge is on {moved} now, and device mode is set up for "
+                    f"{CONNECTOR}; running the kiosk the old way. "
+                    f"./edge_setup.py install moves device mode to {moved}")
+            else:
+                log(f"the Edge is an ordinary monitor ({how_kept_out(False)}); "
+                    "running the kiosk the old way")
             code = run_ordinary(cmd)
             if code is not None:
                 return code

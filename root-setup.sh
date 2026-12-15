@@ -132,10 +132,10 @@ remove_old() {
     fi
     case "$rebuild" in
         dracut)
-            echo "rebuilding the initramfs without the older version's file (dracut, takes a minute)"
+            echo "rebuilding the initramfs without the older version's file (dracut, may take a minute)"
             dracut -f --kver "$KVER" ;;
         limine)
-            echo "rebuilding the boot entries and images without the older version's setup (limine-update, takes a minute)"
+            echo "rebuilding the boot entries and images without the older version's setup (limine-update, may take a minute)"
             limine-update ;;
     esac
 }

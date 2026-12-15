@@ -299,6 +299,10 @@ back when they end.
 - The desktop no longer controls the Edge's brightness.
 - At boot the GPU driver sees the Edge as a monitor before the service
   runs, so it shows the boot splash for a moment (about 2 s on Bazzite).
+- On a desktop where the Edge is the only display on its GPU (the
+  processor's own graphics, with the main monitor on a graphics card), it
+  stays lit but empty at the login screen, until you log in. On the laptops,
+  where it shares the GPU with the built-in screen, it goes dark there.
 - On Fedora and Bazzite, SELinux lets the kernel read the override from
   `/etc/firmware` today, at boot and at every replug. A stricter policy
   could stop that ([Bazzite report](testing/REPORT-bazzite.md), 3.4), and

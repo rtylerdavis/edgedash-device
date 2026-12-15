@@ -400,8 +400,8 @@ def apply(kernel, live=False, connector=None, log=_log):
     if edge is None:
         # One that comes up after this point gets the override by itself. One
         # whose EDID was being read just before has its own, so look again: on
-        # the developer's desktop the Edge drops off for 8 s in every boot, as
-        # the GPU driver starts, and the service runs in between.
+        # the developer's desktop the Edge drops off as the GPU driver starts
+        # and is back 2 to 8 s later, once 0.1 s before the service ran.
         kernel.sleep(RECHECK_SECONDS)
         if any(c["connected"] and c["edge"] for c in connectors(kernel.drm)):
             return apply(kernel, live, connector, log)

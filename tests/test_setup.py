@@ -217,6 +217,51 @@ class SudoFirst(unittest.TestCase):
         self.assertEqual(self.calls, [["sudo", "-v"]])
 
 
+class UninstallDeclined(unittest.TestCase):
+    """GNOME's Keep Changes declined: device mode stays, lock watcher included."""
+
+    NAMES = ("run", "DROPIN", "LOCK_UNIT", "TARGET", "gnome_edge_for_lease", "keep_gnome_setting")
+
+    def setUp(self):
+        self.real = {name: getattr(setup, name) for name in self.NAMES}
+        self.tmp = tempfile.TemporaryDirectory()
+        root = pathlib.Path(self.tmp.name)
+        # Nothing of the real setup is within reach: uninstall deletes files.
+        setup.DROPIN = root / "edge-kiosk.service.d" / "10-edge-device.conf"
+        setup.LOCK_UNIT = root / "edge-lock-watch.service"
+        setup.TARGET = root / "edge-device"
+        setup.DROPIN.parent.mkdir()
+        setup.DROPIN.write_text(setup.dropin_text("DP-2", "/usr/bin/true", method="mutter"))
+        setup.LOCK_UNIT.write_text("[Unit]\n")
+        self.calls = []
+
+        def run(cmd, check=True, **kwargs):
+            self.calls.append(" ".join(cmd))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        def declined(connector, on):
+            raise setup.SetupError("Keep Changes was not chosen")
+
+        setup.run = run
+        setup.gnome_edge_for_lease = lambda: "DP-2"
+        setup.keep_gnome_setting = declined
+
+    def tearDown(self):
+        for name, value in self.real.items():
+            setattr(setup, name, value)
+        self.tmp.cleanup()
+
+    def test_the_lock_watcher_and_the_kiosk_come_back(self):
+        with self.assertRaises(setup.SetupError), contextlib.redirect_stdout(io.StringIO()):
+            setup.uninstall()
+        self.assertTrue(setup.DROPIN.exists())
+        self.assertTrue(setup.LOCK_UNIT.exists())
+        self.assertEqual(self.calls[-2:], [
+            f"systemctl --user enable --now {setup.LOCK_UNIT_NAME}",
+            f"systemctl --user start {setup.KIOSK_UNIT}"])
+        self.assertFalse(any("root-setup.sh" in call for call in self.calls))
+
+
 class Identify(unittest.TestCase):
     def test_a_missing_screen_is_reported(self):
         try:

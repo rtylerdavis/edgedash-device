@@ -764,7 +764,12 @@ def uninstall():
             say("Now the root part, with sudo.")
             run(["sudo", "bash", str(HERE / "root-setup.sh"), "uninstall"])
     finally:
-        # As a window again, or, if this stopped half way, as it was.
+        # As a window again, or, if this stopped half way (GNOME's Keep
+        # Changes declined), as it was: on the lease, which needs the lock
+        # watcher, as no lock screen covers it.
+        if LOCK_UNIT.exists():
+            run(["systemctl", "--user", "enable", "--now", LOCK_UNIT_NAME], check=False,
+                capture_output=True)
         run(["systemctl", "--user", "start", KIOSK_UNIT], check=False)
 
     for name in (*FILES, "lease_shim.so"):

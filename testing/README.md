@@ -18,6 +18,7 @@ Edge serial numbers and machine ids are left out of all of them.
 | [REPORT-fedora-gnome.md](REPORT-fedora-gnome.md) | Fedora 45 Workstation, GNOME 51.2, Intel i915: the installer's GNOME path, and a move between USB-C ports | [HANDOFF-fedora-gnome.md](HANDOFF-fedora-gnome.md) |
 | [REPORT-bazzite.md](REPORT-bazzite.md) | Bazzite 45, KDE Plasma 6.8.4, AMD amdgpu: device mode by hand, live and from boot through rpm-ostree kargs and initramfs-etc | [HANDOFF-bazzite.md](HANDOFF-bazzite.md) |
 | [REPORT-bazzite-probe.md](REPORT-bazzite-probe.md) | The same Bazzite laptop: a boot service in place of the kernel arguments and the initramfs, and switching live with no replug | (sent as messages) |
+| [REPORT-bazzite-2.md](REPORT-bazzite-2.md) | The same Bazzite laptop: the installer with the boot service, live install and uninstall, boots with and without the Edge, and a move between ports | [HANDOFF-bazzite-2.md](HANDOFF-bazzite-2.md) |
 
 The developer's own setup (Fedora 45, KDE Plasma 6, AMD) has run device mode
 daily since the first version; it has no report of its own.

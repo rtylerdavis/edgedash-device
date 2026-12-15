@@ -27,15 +27,15 @@ anything not in the table.
 | CachyOS | Hyprland 0.57 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-hyprland](testing/REPORT-cachyos-hyprland.md) |
 | CachyOS | KDE Plasma 6.8 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-kde](testing/REPORT-cachyos-kde.md) |
 | Fedora 45 Workstation | GNOME 51 | Intel (i915) | GNOME's for-lease setting | works | [fedora-gnome](testing/REPORT-fedora-gnome.md) |
-| Bazzite 45 (rpm-ostree) | KDE Plasma 6.8 | AMD (amdgpu) | EDID override, through rpm-ostree kargs, then through the boot service | both work by hand | [bazzite](testing/REPORT-bazzite.md), [bazzite-probe](testing/REPORT-bazzite-probe.md) |
+| Bazzite 45 (rpm-ostree) | KDE Plasma 6.8 | AMD (amdgpu) | EDID override, through the boot service | works | [bazzite-2](testing/REPORT-bazzite-2.md), and by hand: [bazzite](testing/REPORT-bazzite.md), [bazzite-probe](testing/REPORT-bazzite-probe.md) |
 
-The rounds above put the override on the kernel command line, as the
-installer did until now. It now puts it in place with a boot service
-instead (see How it works), which so far has been tried by hand on Bazzite.
+The other KDE and Hyprland rounds put the override on the kernel command
+line, as the installer did until now. It now puts it in place with a boot
+service instead (see How it works), which so far has been tried on Bazzite.
 
-Next to try: the installer with the boot service (on Bazzite, an Intel
-laptop and Hyprland, and once with Secure Boot on), CachyOS with GNOME, and
-an NVIDIA card driving the Edge. Earlier rounds, done by hand before the
+Next to try: the boot service on an Intel laptop and with Hyprland, and
+once with Secure Boot on; moving a setup from an older version over to it;
+CachyOS with GNOME; and an NVIDIA card driving the Edge. Earlier rounds, done by hand before the
 installer covered them, are in [testing/](testing/).
 
 The installer handles:

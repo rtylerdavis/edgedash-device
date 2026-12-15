@@ -120,13 +120,24 @@ class OldSetup(unittest.TestCase):
         cmdline.write_text(f"root=UUID=x drm.edid_firmware=DP-3:edid/{name}\n")
         self.assertEqual(
             setup.old_setup([dracut, self.root / "missing.conf"],
-                            [grub, cmdline, self.root / "unreadable"]),
+                            [grub, cmdline, self.root / "unreadable"], self.root / "none"),
             [str(dracut), f"drm.edid_firmware=DP-3:edid/{name}"])
+
+    def test_boot_entries_only_with_grubby(self):
+        # Bazzite: an older deployment's ostree entry, from setting it up by
+        # hand, is not install's to remove (testing/REPORT-bazzite-2.md).
+        name = setup.edge_hw.FIRMWARE_NAME
+        entries = self.root / "entries"
+        entries.mkdir()
+        (entries / "ostree-1.conf").write_text(f"options rhgb drm.edid_firmware=DP-1:edid/{name}\n")
+        self.assertEqual(setup.old_setup([], [], entries, which=lambda c: None), [])
+        self.assertEqual(setup.old_setup([], [], entries, which=lambda c: f"/usr/bin/{c}"),
+                         [f"drm.edid_firmware=DP-1:edid/{name}"])
 
     def test_someone_elses_argument_is_not_ours(self):
         grub = self.root / "grub"
         grub.write_text('GRUB_CMDLINE_LINUX="drm.edid_firmware=HDMI-A-1:edid/tv.bin"\n')
-        self.assertEqual(setup.old_setup([], [grub]), [])
+        self.assertEqual(setup.old_setup([], [grub], self.root / "none"), [])
 
 
 class Packages(unittest.TestCase):

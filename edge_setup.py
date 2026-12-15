@@ -66,6 +66,9 @@ OLD_SETUP = (pathlib.Path("/usr/lib/firmware/edid") / edge_hw.FIRMWARE_NAME,
              pathlib.Path("/etc/dracut.conf.d/90-xeneon-edge-edid.conf"),
              pathlib.Path("/etc/mkinitcpio.conf.d/90-xeneon-edge-edid.conf"),
              pathlib.Path("/etc/limine-entry-tool.d/90-xeneon-edge.conf"))
+#: Where older versions also wrote the kernel argument, through grubby.
+OLD_CMDLINES = (pathlib.Path("/etc/kernel/cmdline"), pathlib.Path("/etc/default/grub"))
+BOOT_ENTRIES = pathlib.Path("/boot/loader/entries")
 #: Commands each desktop needs (gdbus for the lock watcher's signals).
 COMMANDS = {"kde": ("cage", "gcc", "gdbus", "kwriteconfig6", "kreadconfig6", "sudo", "systemctl"),
             "hyprland": ("cage", "gcc", "gdbus", "sudo", "systemctl"),
@@ -162,15 +165,20 @@ def desktop(current=None):
     return None
 
 
-def old_setup(files=OLD_SETUP, cmdlines=None):
+def old_setup(files=OLD_SETUP, cmdlines=OLD_CMDLINES, entries=BOOT_ENTRIES, which=shutil.which):
     """What an older version set up for the kernel command line: its files,
     and the argument where it wrote it (grubby's boot entries, where they
-    can be read, /etc/kernel/cmdline and /etc/default/grub). Not the running
-    kernel's: that keeps it until the next boot, removed or not."""
+    can be read, /etc/kernel/cmdline and /etc/default/grub), the places
+    root-setup.sh's remove_old looks. Not the running kernel's: that keeps
+    it until the next boot, removed or not.
+
+    Boot entries only with grubby, which older versions wrote them with: on
+    rpm-ostree systems they are ostree's, one per deployment, and a by-hand
+    setup's argument in an older deployment is not install's to remove."""
     found = [str(path) for path in files if path.exists()]
-    if cmdlines is None:
-        cmdlines = [pathlib.Path("/etc/kernel/cmdline"), pathlib.Path("/etc/default/grub"),
-                    *sorted(pathlib.Path("/boot/loader/entries").glob("*.conf"))]
+    cmdlines = list(cmdlines)
+    if which("grubby"):
+        cmdlines += sorted(pathlib.Path(entries).glob("*.conf"))
     for path in cmdlines:
         try:
             words = path.read_text().replace('"', " ").split()

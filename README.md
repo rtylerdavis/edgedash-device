@@ -22,7 +22,7 @@ anything not in the table.
 | Distribution | Desktop | Graphics | How the Edge is kept out | Result | Report |
 |---|---|---|---|---|---|
 | Fedora 45, Secure Boot on | KDE Plasma 6.8 | AMD (amdgpu) | EDID override, grubby and dracut, then through the boot service | in daily use | [fedora-desktop-boot-service](testing/REPORT-fedora-desktop-boot-service.md) |
-| Ubuntu 26.04 | GNOME 50 | Intel (i915), NVIDIA hybrid laptop | GNOME's for-lease setting | works | [gnome-install](testing/REPORT-gnome-install.md) |
+| Ubuntu 26.04 | GNOME 50 | Intel (i915), NVIDIA hybrid laptop | GNOME's for-lease setting | works | [ubuntu-gnome-recheck](testing/REPORT-ubuntu-gnome-recheck.md), [gnome-install](testing/REPORT-gnome-install.md) |
 | Omarchy 4.6 (Arch) | Hyprland 0.57 | Intel (xe) | EDID override, Limine and mkinitcpio, then through the boot service | works | [omarchy-boot-service](testing/REPORT-omarchy-boot-service.md), [hyprland-install](testing/REPORT-hyprland-install.md) |
 | CachyOS | Hyprland 0.57 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-hyprland](testing/REPORT-cachyos-hyprland.md) |
 | CachyOS | KDE Plasma 6.8 | Intel (i915) | EDID override, Limine and mkinitcpio, then through the boot service | works | [cachyos-boot-service](testing/REPORT-cachyos-boot-service.md), [cachyos-kde](testing/REPORT-cachyos-kde.md) |

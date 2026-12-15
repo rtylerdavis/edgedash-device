@@ -218,7 +218,7 @@ case "${1:-status}" in
         echo "boot service:            $SERVICE_STATE"
         echo "service's edge_hw.py:    $COPY"
         echo "Edge last seen on:       ${CONNECTOR:-none}"
-        echo "GPU driver:              ${DRIVER:-unknown}"
+        if [ -n "$CONNECTOR" ]; then echo "GPU driver:              ${DRIVER:-unknown}"; fi
         echo "override file:           $([ -f "$FW" ] && echo "$FW" || echo no)"
         echo "firmware_class.path:     '$(cat /sys/module/firmware_class/parameters/path 2>/dev/null || true)'"
         echo "live parameter:          '$(cat /sys/module/drm/parameters/edid_firmware 2>/dev/null || true)'"

@@ -44,7 +44,24 @@ The code is the same in 51.0 and on main. It also fits the crash of 2026-12-09 (
 - The Edge came back at 1920,0 and 100%, as before. monitors.xml was not touched.
 - The user saw no flicker on the laptop's screen and no "Keep Changes" question.
 
-## 4. Not covered
+## 4. The launcher (420da7b)
 
-- cage did not abort this time, so the crash's exact sequence was not repeated. The order in which the lease ends was the cause, and that was covered twice.
-- The launcher's use of `give_back()`: install, stop and uninstall on GNOME, and a stop on KDE and Hyprland.
+The launcher ends its lease the same way now. Checked the same afternoon:
+
+| | GNOME 50.1, this laptop | KDE Plasma 6.8, the Fedora desktop |
+|---|---|---|
+| What | install, then uninstall, both with Keep Changes | install over the older launcher, then a restart of the kiosk |
+| The kiosk's stop | 242 ms | 159 ms |
+| From "switched off" to stopped | 56 ms | 6 ms |
+| Afterwards | an ordinary monitor at 1920,0 and 100%, no for-lease setting left | the dashboard placed again 0.6 s after its start |
+
+- Without an answer, the launcher would wait 2 s before it stops, so both desktops did answer.
+- GNOME: gnome-shell kept its pid, no "Failed to revoke", no libmutter lines, no new crash files. This uninstall stops the kiosk and then changes the display settings, as the probe did when it crashed.
+- KDE: no crashes, and nothing from KWin or the kernel.
+- cage logged "Atomic commit failed: Device or resource busy" 4 times on GNOME in the first seconds, as in earlier rounds, with nothing visible.
+- The user confirmed the dashboard and touch on both.
+
+## 5. Not covered
+
+- cage did not abort in the retest, so the crash's exact sequence was not repeated. The order in which the lease ends was the cause, and that was covered four times: twice by the probe, once by the uninstall here, and once on KDE.
+- Hyprland, for both the probe and the launcher's new stop.

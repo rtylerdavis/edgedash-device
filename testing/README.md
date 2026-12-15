@@ -16,6 +16,7 @@ Edge serial numbers and machine ids are left out of all of them.
 | [REPORT-cachyos-hyprland.md](REPORT-cachyos-hyprland.md) | CachyOS, Hyprland 0.57, Intel i915, Limine without UKIs | [HANDOFF-cachyos.md](HANDOFF-cachyos.md) |
 | [REPORT-cachyos-kde.md](REPORT-cachyos-kde.md) | The same CachyOS laptop, KDE Plasma 6.8 | [HANDOFF-cachyos.md](HANDOFF-cachyos.md) |
 | [REPORT-fedora-gnome.md](REPORT-fedora-gnome.md) | Fedora 45 Workstation, GNOME 51.2, Intel i915: the installer's GNOME path, and a move between USB-C ports | [HANDOFF-fedora-gnome.md](HANDOFF-fedora-gnome.md) |
+| [REPORT-bazzite.md](REPORT-bazzite.md) | Bazzite 45, KDE Plasma 6.8.4, AMD amdgpu: device mode by hand, live and from boot through rpm-ostree kargs and initramfs-etc | [HANDOFF-bazzite.md](HANDOFF-bazzite.md) |
 
 The developer's own setup (Fedora 45, KDE Plasma 6, AMD) has run device mode
 daily since the first version; it has no report of its own.

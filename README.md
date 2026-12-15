@@ -27,10 +27,11 @@ anything not in the table.
 | CachyOS | Hyprland 0.57 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-hyprland](testing/REPORT-cachyos-hyprland.md) |
 | CachyOS | KDE Plasma 6.8 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-kde](testing/REPORT-cachyos-kde.md) |
 | Fedora 45 Workstation | GNOME 51 | Intel (i915) | GNOME's for-lease setting | works | [fedora-gnome](testing/REPORT-fedora-gnome.md) |
+| Bazzite 45 (rpm-ostree) | KDE Plasma 6.8 | AMD (amdgpu) | EDID override, rpm-ostree kargs and initramfs-etc | works by hand; the installer stops there | [bazzite](testing/REPORT-bazzite.md) |
 
-Next to try: CachyOS with GNOME, Bazzite, and an NVIDIA card driving the
-Edge. Earlier rounds, done
-by hand before the installer covered them, are in [testing/](testing/).
+Next to try: CachyOS with GNOME, the installer on Bazzite, and an NVIDIA
+card driving the Edge. Earlier rounds, done by hand before the installer
+covered them, are in [testing/](testing/).
 
 The installer handles:
 - **KDE Plasma and Hyprland** with the EDID override, set up through Fedora's
@@ -41,7 +42,10 @@ The installer handles:
 Other pairs of desktop and boot setup get a warning. It stops on other
 desktops unless you pass `--unsupported`, for the EDID override without one
 of the two boot setups, and when an NVIDIA GPU drives the Edge, since
-leasing from NVIDIA's driver has not been tried.
+leasing from NVIDIA's driver has not been tried. Bazzite and other
+rpm-ostree systems have neither boot setup, so it stops there too; the
+commands that work there by hand are in the
+[Bazzite report](testing/REPORT-bazzite.md).
 
 ## How it works
 

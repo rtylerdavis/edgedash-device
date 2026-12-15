@@ -13,45 +13,60 @@ straight to the dashboard.
 This is a companion to Edge Dash, not part of it, and not affiliated with
 Corsair. Xeneon is a trademark of Corsair.
 
-## Status
+## Why
+
+- **Touch stays on the Edge.** As a monitor, a tap gives the dashboard the
+  keyboard focus, so it takes it from the window you are typing in, and on
+  some desktops the tap lands on another screen. As a device, touch goes to
+  the dashboard alone.
+- **Nothing else ends up on it:** no pointer, no stray windows, no
+  workspaces.
+- **The desktop leaves its picture alone.** GNOME and Hyprland scaled the
+  Edge to 125 % and 160 % by themselves, and a suspend moved the dashboard to
+  another screen. As a device it is always 2560x720 at 100 %.
+- **It can stay useful while the PC is locked.** The desktop's lock screen
+  does not cover it, so the dashboard can show a lock screen of its own. By
+  default the Edge goes dark instead.
+- **The desktop behaves as if it were not there:** the screen layout and the
+  display settings show only your real monitors.
+
+What it costs: the desktop can no longer take screenshots of the Edge (there
+is a [command](#screenshots) for that), and on KDE a suspend takes about 5 s
+longer.
+
+## Support
 
 **A preview.** It is in daily use on one machine and has been tested on the
-setups below, each round with fixes along the way. Expect rough edges on
-anything not in the table.
+setups below, each with a real Edge. Expect rough edges on anything else.
 
-| Distribution | Desktop | Graphics | How the Edge is kept out | Result | Report |
-|---|---|---|---|---|---|
-| Fedora 45, Secure Boot on | KDE Plasma 6.8 | AMD (amdgpu) | EDID override, grubby and dracut, then through the boot service | in daily use | [fedora-desktop-boot-service](testing/REPORT-fedora-desktop-boot-service.md) |
-| Ubuntu 26.04 | GNOME 50 | Intel (i915), NVIDIA hybrid laptop | GNOME's for-lease setting | works | [ubuntu-gnome-recheck](testing/REPORT-ubuntu-gnome-recheck.md), [gnome-install](testing/REPORT-gnome-install.md) |
-| Omarchy 4.6 (Arch) | Hyprland 0.57 | Intel (xe) | EDID override, Limine and mkinitcpio, then through the boot service | works | [omarchy-boot-service](testing/REPORT-omarchy-boot-service.md), [hyprland-install](testing/REPORT-hyprland-install.md) |
-| CachyOS | Hyprland 0.57 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-hyprland](testing/REPORT-cachyos-hyprland.md) |
-| CachyOS | KDE Plasma 6.8 | Intel (i915) | EDID override, Limine and mkinitcpio, then through the boot service | works | [cachyos-boot-service](testing/REPORT-cachyos-boot-service.md), [cachyos-kde](testing/REPORT-cachyos-kde.md) |
-| Fedora 45 Workstation | GNOME 51 | Intel (i915) | GNOME's for-lease setting | works | [fedora-gnome](testing/REPORT-fedora-gnome.md) |
-| Bazzite 45 (rpm-ostree) | KDE Plasma 6.8 | AMD (amdgpu) | EDID override, through the boot service | works | [bazzite-2](testing/REPORT-bazzite-2.md), and by hand: [bazzite](testing/REPORT-bazzite.md), [bazzite-probe](testing/REPORT-bazzite-probe.md) |
+| Setup | Graphics | Comes up by itself | Switches live | Touch | Lock | Suspend | Replug | Notes | Report |
+|---|---|:-:|:-:|:-:|:-:|:-:|:-:|---|---|
+| **Fedora 45**, KDE Plasma 6.8 | AMD | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [Fedora](docs/setups.md#fedora) | [report](testing/REPORT-fedora-desktop-boot-service.md) |
+| **Bazzite 45**, KDE Plasma 6.8 | AMD | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [Bazzite](docs/setups.md#bazzite) | [report](testing/REPORT-bazzite-2.md) |
+| **CachyOS**, KDE Plasma 6.8 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [CachyOS](docs/setups.md#cachyos) | [report](testing/REPORT-cachyos-boot-service.md) |
+| **CachyOS**, Hyprland 0.57 | Intel | ✅ ¹ | ¹ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [CachyOS](docs/setups.md#cachyos) | [report](testing/REPORT-cachyos-hyprland.md) |
+| **Omarchy 4.6**, Hyprland 0.57 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [Omarchy](docs/setups.md#omarchy) | [report](testing/REPORT-omarchy-boot-service.md) |
+| **Ubuntu 26.04**, GNOME 50 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [GNOME](docs/setups.md#gnome), [Ubuntu](docs/setups.md#ubuntu) | [report](testing/REPORT-ubuntu-gnome-recheck.md) |
+| **Fedora 45**, GNOME 51 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [GNOME](docs/setups.md#gnome), [Fedora](docs/setups.md#fedora) | [report](testing/REPORT-fedora-gnome.md) |
+| Any, the Edge on an **NVIDIA** port | NVIDIA | not tried | | | | | | [graphics](docs/setups.md#graphics) | |
+| **CachyOS**, GNOME | | not tried | | | | | | [GNOME](docs/setups.md#gnome) | |
 
-The other KDE and Hyprland rounds put the override on the kernel command
-line, as the installer did until now. It now puts it in place with a boot
-service instead (see How it works), which has been tried with KDE on
-Fedora and Bazzite (AMD) and CachyOS (Intel i915), and with Hyprland on
-Omarchy (Intel xe). Secure Boot can stay on: the Fedora machine has it on.
-Installing it over an older version also moved that version's setup over,
-from grubby and dracut on Fedora, and from Limine on CachyOS and Omarchy.
+- **Comes up by itself:** after a reboot or a login, with no replug.
+- **Switches live:** install and uninstall, with no reboot and no replug.
+- **Lock:** the Edge goes dark or shows Edge Dash's own lock screen, and the
+  dashboard is back after the unlock.
+- ¹ Tested with an older version, which needed a reboot to switch. The current
+  one has been tried with Hyprland on Omarchy.
 
-Next to try: CachyOS with GNOME, and an NVIDIA card driving the Edge.
-Earlier rounds, done by hand before the installer covered them, are in
+Secure Boot can stay on: it was on for the Fedora KDE and the Ubuntu rounds
+([notes](docs/setups.md#secure-boot)). All reports, with timings, are in
 [testing/](testing/).
 
-The installer handles:
-- **KDE Plasma and Hyprland on any distribution with systemd**, with the
-  EDID override, which a boot service puts in place before any login.
-  Nothing goes on the kernel command line or into the initramfs, so the
-  boot loader does not matter, and image-based systems such as Bazzite work
-  the same way;
-- **GNOME 48 or later on any distribution**, with GNOME's for-lease setting.
-
-It stops on other desktops unless you pass `--unsupported`, on a kernel
-built without EDID override support, and when an NVIDIA GPU drives the
-Edge, since leasing from NVIDIA's driver has not been tried.
+The installer works on **KDE Plasma and Hyprland** on any distribution with
+systemd, and on **GNOME 48 or later** on any distribution. It does not touch
+the boot loader, so image-based systems such as Bazzite work the same way. It
+stops on other desktops unless you pass `--unsupported`, on a kernel built
+without EDID override support, and when an NVIDIA GPU drives the Edge.
 
 ## How it works
 
@@ -138,9 +153,7 @@ The installer:
    override from the EDID on that connector, refusing anything that is not
    a Xeneon Edge, installs the boot service, and switches the Edge over: it
    goes dark for a moment as the desktop lets go of it, and the dashboard
-   comes up on it as a device. If an older version put the override on the
-   kernel command line, that goes, and the boot images are rebuilt without
-   it.
+   comes up on it as a device.
 
 No reboot is needed. From then on, the Edge shows the boot splash for a
 moment at boot, then stays dark until you log in, when the dashboard comes
@@ -149,7 +162,7 @@ up on it.
 On GNOME, step 5 is different. `root-setup.sh` only installs the touch
 rule, and then GNOME is asked to set the Edge for lease.
 **GNOME asks whether to keep the display settings: choose Keep Changes**,
-or it puts them back by itself after a few seconds. The dashboard then moves
+or it puts them back by itself after about 20 seconds. The dashboard then moves
 onto the Edge as a device.
 
 ### What it changes
@@ -167,11 +180,6 @@ onto the Edge as a device.
 | `/etc/udev/rules.d/71-xeneon-edge-touch.rules` | touchscreen access for your user |
 | `/etc/udev/rules.d/72-xeneon-edge-hotplug.rules` | marks the display change events install and uninstall send as a hotplug, which Hyprland needs before it looks again |
 | kernel parameters, at run time | `firmware_class.path=/etc/firmware` and `drm.edid_firmware=<connector>:edid/xeneon-edge-nondesktop.bin`, set by the service; nothing on the kernel command line |
-
-Older versions put the override on the kernel command line and the file in
-the initramfs, through grubby and dracut or through Limine and mkinitcpio.
-Installing this version over one of them removes all of that and rebuilds
-the boot images without it; `status` lists anything left.
 
 On GNOME, the touch rule is the only one of those rows, and
 `~/.config/monitors.xml`, GNOME's own display settings, keeps the Edge set
@@ -259,7 +267,8 @@ shows as failed: then the Edge stays on, and the dashboard usable, while the
 session is locked. Please open an issue with that log.
 
 On GNOME, after a suspend, `GNOME has <connector> set for lease but does not
-offer it; applying its display settings again` is expected (see Caveats).
+offer it; applying its display settings again` is expected (see the
+[GNOME notes](docs/setups.md#gnome)).
 
 Harmless lines in the kiosk log: `Failed to drop master`, `failed to get
 read-only DRM FD`, `Failed to create wlr_drm_lease_manager_v1`, the Xwayland
@@ -290,6 +299,9 @@ back when they end.
 
 ## Caveats
 
+What is particular to a desktop, a distribution or a GPU is in the
+[notes per setup](docs/setups.md).
+
 - If the Edge ever turns up as an ordinary monitor (the boot service off
   or failed, or on GNOME the for-lease setting off), the kiosk runs the old
   way, as a window, and goes back onto the lease by
@@ -298,70 +310,9 @@ back when they end.
   touchscreen setting, which may point it at another screen.
 - The desktop no longer controls the Edge's brightness.
 - At boot the GPU driver sees the Edge as a monitor before the service
-  runs, so it shows the boot splash for a moment (about 2 s on Bazzite).
-- On a desktop where the Edge is the only display on its GPU (the
-  processor's own graphics, with the main monitor on a graphics card), it
-  stays lit but empty at the login screen, until you log in. On the laptops,
-  where it shares the GPU with the built-in screen, it goes dark there.
-- On Fedora and Bazzite, SELinux lets the kernel read the override from
-  `/etc/firmware` today, at boot and at every replug. A stricter policy
-  could stop that ([Bazzite report](testing/REPORT-bazzite.md), 3.4), and
-  the Edge would then stay a monitor.
-- On KDE, a suspend takes about 5 s longer in device mode: KWin holds the
-  suspend back to turn its screens off and, with the Edge out of the
-  desktop, waits until logind's 5 s limit runs out. The Edge goes dark at
-  once all the same. Seen on Bazzite, Fedora and CachyOS with KWin 6.8.
-- On KDE, turning the screens off without locking (idle power-off) leaves
-  the Edge on. GNOME says when it blanks its screens, and the Edge goes dark
-  with them.
-- On GNOME, the login screen does not read your display settings, so it
-  shows on the Edge like on any monitor, and it has its own touchscreen
-  mapping: on Fedora a tap on the Edge acted on the laptop's screen.
-- After a suspend GNOME 50 stops offering the Edge for leasing (a GNOME
-  bug; GNOME 51 on Fedora kept offering it). The launcher applies GNOME's
-  display settings again, which brings it back within a few seconds.
-- **Saving any change in GNOME Settings > Displays drops the for-lease
-  setting.** Settings shows the Edge as disabled and saves it that way, so
-  device mode would end, with the Edge frozen on its last picture. The
-  launcher notices and sets the Edge for lease again, not saved, once
-  GNOME's Keep Changes prompt is over, so the dashboard is back about half a
-  minute after the change; in that half minute touches on the Edge act on
-  the main screen. It does so again at each login.
-  `./edge_setup.py status` says when the saved settings have lost it, and
-  `./edge_setup.py install` saves it again (choose Keep Changes).
-- On GNOME, taking the Edge out of the lease while the dashboard runs on it
-  leaves GNOME unable to draw on the Edge (a GNOME bug). On GNOME 50 that
-  happened only without saving it, and a replug fixed it; on GNOME 51 it
-  happens saved too, and the Edge stays black until it is set for lease
-  again. The installer's uninstall stops the dashboard first, so it does
-  not run into this.
-- On Fedora Workstation, installing cage and gcc with dnf cancels an update
-  GNOME Software has queued for the next restart; start it again from
-  Software's Updates page.
-- After the Edge moves in or out of the desktop (first setup, fallback,
-  replugging while the override is off), Plasma can keep a stale screen edge
-  and push notification popups half off the screen. Restarting Plasma
-  (`systemctl --user restart plasma-plasmashell.service`) or a reboot fixes
-  it.
-- On Hyprland, with the Edge as an ordinary monitor (device mode off or
-  fallen back), plugging the Edge in can pull the focus and the pointer to
-  the dashboard, a race with the desktop's own handling of a new monitor
-  (seen on Omarchy about 5 times in 8). Device mode never sees it.
-- On CachyOS's Hyprland edition, the login screen (noctalia-greeter) runs
-  its own compositor, which uses the Edge as a monitor and put the password
-  prompt on it. Pin the greeter to your main screen: add
-  `[output]` and `name = "eDP-1"` (your screen's name, from
-  `noctalia-greeter outputs --details`) to
-  `/var/lib/noctalia-greeter/greeter.toml`. With that, the Edge stays black
-  at the login screen.
-- CachyOS's Hyprland config ties workspaces 1 to 3 to `MONITOR1`, which it
-  leaves empty, so whenever the Edge is an ordinary monitor (before the
-  install, or in the fallback) a Hyprland reload with the focus on the Edge
-  moves those workspaces, and their windows, onto it. Set `MONITOR1` to
-  your main screen in `~/.config/hypr/config/variables.lua`.
-- A system snapshot from before the install (Limine's snapper entries on
-  Omarchy and CachyOS, an older Bazzite deployment) boots without the
-  service, and the kiosk then runs the old way.
+  runs, so it shows the boot screens for a moment.
+- A system snapshot or an older deployment from before the install boots
+  without the service, and the dashboard then runs as a window.
 - One Edge per computer.
 - The shim depends on how cage opens its device. A new cage or wlroots
   version could need a change to it.

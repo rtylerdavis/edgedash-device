@@ -128,6 +128,10 @@ class LeaseRefused(Exception):
     pass
 
 
+#: How long the compositor gets to confirm that a lease has ended.
+GIVE_BACK_SECONDS = 2
+
+
 class LeaseClient:
     """A minimal Wayland client for wp_drm_lease_device_v1.
 
@@ -273,6 +277,35 @@ class LeaseClient:
                                    f"{self.connectors[conn].get('name')}")
             self.dispatch()
         return lease, self.leases[lease]["fd"]
+
+    def give_back(self, lease, seconds=GIVE_BACK_SECONDS):
+        """End the lease and wait for the compositor to say it has. Whether it did.
+
+        Call it before the lease's fd is closed. Closing the fd ends the lease
+        in the kernel, and then GNOME's own attempt to revoke it fails. Up to
+        51 at least, GNOME lets go of its hold on the GPU with every attempt,
+        failed ones included, and tries again when its display settings change
+        before it has noticed that the lease is gone. One hold too few, and
+        gnome-shell aborts in meta_kms_impl_device_hold_fd. That took a whole
+        session down on 2026-12-15 (GNOME 50.1).
+        """
+        info = self.leases[lease]
+        try:
+            # Once only: a signal can bring a second call into the first.
+            if not info.get("given_back"):
+                info["given_back"] = True
+                self.send(lease, 0)                           # destroy
+            cb = self.new_id("wl_callback")
+            self.send(1, 0, struct.pack("I", cb))             # wl_display.sync
+            deadline = time.monotonic() + seconds
+            while cb not in self.done_callbacks:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                self.dispatch(left)
+        except (OSError, RuntimeError, LookupError, struct.error):
+            return False                                      # the compositor is gone
+        return True
 
 
 # -- running on the lease ----------------------------------------------------
@@ -587,6 +620,7 @@ def run_on_lease(client, conn, cmd):
     def stop(signum, _frame):
         stop_cage()
         blank(fd)
+        client.give_back(lease)
         # SIGTERM is systemd stopping the unit, the lock watcher included: a
         # clean exit, or the unit would show as failed after every stop.
         sys.exit(0 if signum == signal.SIGTERM else 128 + signum)
@@ -601,6 +635,7 @@ def run_on_lease(client, conn, cmd):
             code = child.wait()
             log(f"cage exited with {code}")
             blank(fd)
+            client.give_back(lease)
             return code
         if client.sock in readable:
             client.dispatch(0)
@@ -631,6 +666,7 @@ def run_on_lease(client, conn, cmd):
             log(f"the compositor switched {CONNECTOR} off under cage; "
                 "stopping cage, to start again on a new lease")
             stop_cage()
+            client.give_back(lease)
             return 1
 
 
@@ -740,11 +776,12 @@ def check():
     if conn is None:
         log(f"desktop output: {edge_is_desktop_output()}")
         return 1
-    _, fd = client.lease(conn)
+    lease, fd = client.lease(conn)
     res = bytearray(64)
     fcntl.ioctl(fd, 0xC04064A0, res)    # DRM_IOCTL_MODE_GETRESOURCES
     _, crtcs, conns, _ = struct.unpack_from("4I", res, 32)
     log(f"leased through {card_path(fd)}: {crtcs} CRTC, {conns} connector")
+    client.give_back(lease)
     return 0
 
 

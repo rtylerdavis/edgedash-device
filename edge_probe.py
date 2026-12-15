@@ -61,6 +61,8 @@ HELPER_SECONDS = 300
 #: How long each step may take before it counts as failed.
 OFFER_SECONDS = 15
 LEASE_SECONDS = 10
+#: With no word that the lease is over, before the display settings change.
+SETTLE_SECONDS = 3
 FRAME_SECONDS = 15
 ANSWER_SECONDS = 45
 TAP_SECONDS = 30
@@ -292,10 +294,6 @@ def blockers(f):
         out.append("This is no Wayland session, and only Wayland desktops lend out screens.")
     if f["kind"] is None:
         out.append(f"The desktop ({f['desktop']}) is none of KDE Plasma, GNOME and Hyprland.")
-    if f["kind"] == "gnome":
-        # 2026-12-15, GNOME 50.1 on Ubuntu 26.04: the session crashed.
-        out.append("The live try is switched off on GNOME for now: it crashed the desktop once, "
-                   "and the cause is still being looked into. The report above is useful all the same.")
     if f["kind"] not in (None, "gnome") and not f["override"]:
         out.append("The kernel was built without EDID override support "
                    "(CONFIG_DRM_LOAD_EDID_FIRMWARE).")
@@ -598,9 +596,17 @@ class Try:
                       f"at {tapped}" if tapped else f"no tap within {TAP_SECONDS} s")
         finally:
             if fd is not None:
-                device.blank(fd)
-                os.close(fd)
+                self.hand_back(device, client, lease, fd)
             client.close()
+
+    @staticmethod
+    def hand_back(device, client, lease, fd):
+        """The Edge dark and the lease over, before anything else changes: see
+        LeaseClient.give_back() for what GNOME does otherwise."""
+        device.blank(fd)
+        if not client.give_back(lease):
+            time.sleep(SETTLE_SECONDS)
+        os.close(fd)
 
     def back(self):
         """Everything back, and whether it is. Safe to call at any point."""

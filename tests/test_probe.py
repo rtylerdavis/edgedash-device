@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -67,11 +68,8 @@ class Facts(unittest.TestCase):
 
     def test_nothing_in_the_way(self):
         self.assertEqual(probe.blockers(facts()), [])
-
-    def test_not_on_gnome_for_now(self):
-        # It crashed GNOME 50.1. GNOME needs no override, so that is no reason.
-        (why,) = probe.blockers(facts(kind="gnome", override=False, gi=True))
-        self.assertIn("switched off on GNOME", why)
+        # GNOME needs no override from the kernel.
+        self.assertEqual(probe.blockers(facts(kind="gnome", override=False, gi=True)), [])
 
     def test_never_the_only_screen(self):
         (why,) = probe.blockers(facts(others=[]))
@@ -136,6 +134,31 @@ put back: NOT COMPLETELY
     def test_gnome_has_its_own_first_step(self):
         a = self.attempt(kind="gnome", gi=True)
         self.assertIn("1. GNOME sets the Edge for lease: not reached", probe.report(a.f, a, [], "x"))
+
+
+class HandBack(unittest.TestCase):
+    def order(self, confirmed):
+        """What happens as the try ends, in order."""
+        done = []
+
+        class Client:
+            def give_back(self, lease):
+                done.append(f"give back {lease}")
+                return confirmed
+
+        class Device:
+            blank = staticmethod(lambda fd: done.append("blank"))
+
+        with mock.patch.object(probe.os, "close", lambda fd: done.append("close")), \
+                mock.patch.object(probe.time, "sleep", lambda s: done.append("wait")):
+            probe.Try.hand_back(Device, Client(), 9, 5)
+        return done
+
+    def test_the_lease_ends_before_its_fd_closes(self):
+        self.assertEqual(self.order(True), ["blank", "give back 9", "close"])
+
+    def test_without_an_answer_it_waits(self):
+        self.assertEqual(self.order(False), ["blank", "give back 9", "wait", "close"])
 
 
 class Helper(unittest.TestCase):

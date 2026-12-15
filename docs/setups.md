@@ -157,8 +157,7 @@ cd edgedash-device
 
 **The report** says whether a live try is possible, and why not if it isn't.
 
-**The live try** (not on GNOME for now: it crashed the desktop in a test, and
-that is being looked into) shows a number on the Edge for you to type, and a circle to
+**The live try** shows a number on the Edge for you to type, and a circle to
 tap, and notes which steps work. Then it puts everything back, also when a
 step fails or you press Ctrl+C. It installs nothing: what it needs lies in
 memory, so a restart clears it in any case. It asks for your password, and it

@@ -2,6 +2,8 @@
 
 import pathlib
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -231,6 +233,53 @@ class RefusedLease(unittest.TestCase):
             setattr(dev, name, value)
         self.assertEqual(dev.kiosk(["true"]), 0)
         self.assertEqual(tries, [7, "closed", 7])
+
+
+class GiveBack(unittest.TestCase):
+    """Ending a lease, against a compositor that is just the socket's other end."""
+
+    def setUp(self):
+        self.client = object.__new__(dev.LeaseClient)
+        self.client.sock, self.other = socket.socketpair()
+        self.addCleanup(self.client.sock.close)
+        self.addCleanup(self.other.close)
+        self.client.buf, self.client.fds, self.client.next_id = b"", [], 10
+        self.client.types = {1: "wl_display", 9: "wp_drm_lease_v1"}
+        self.client.done_callbacks = set()
+        self.client.leases = {9: {"fd": 5, "finished": False}}
+
+    def requests(self):
+        """The (object, opcode) pairs sent so far."""
+        data, out = self.other.recv(4096), []
+        while data:
+            obj, word = struct.unpack_from("II", data)
+            out.append((obj, word & 0xFFFF))
+            data = data[word >> 16:]
+        return out
+
+    def answer(self, callback):
+        self.other.sendall(struct.pack("III", callback, 12 << 16, 0))       # wl_callback.done
+
+    def test_waits_for_the_answer(self):
+        # GNOME says finished first, as it ends the lease.
+        self.other.sendall(struct.pack("II", 9, 8 << 16 | 1))
+        self.answer(10)
+        self.assertTrue(self.client.give_back(9, 2))
+        self.assertEqual(self.requests(), [(9, 0), (1, 0)])     # destroy, then sync
+
+    def test_destroys_once_but_waits_again(self):
+        self.answer(10)
+        self.assertTrue(self.client.give_back(9, 2))
+        self.answer(11)
+        self.assertTrue(self.client.give_back(9, 2))
+        self.assertEqual(self.requests(), [(9, 0), (1, 0), (1, 0)])
+
+    def test_no_answer(self):
+        self.assertFalse(self.client.give_back(9, 0.05))
+
+    def test_the_compositor_is_gone(self):
+        self.other.close()
+        self.assertFalse(self.client.give_back(9, 2))
 
 
 class WhichGpu(unittest.TestCase):

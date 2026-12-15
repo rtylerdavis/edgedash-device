@@ -584,7 +584,7 @@ def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
 def sudo_first():
     """sudo's password now, before anything changes, so a cancelled prompt
     leaves everything as it was (and the Edge not dark half way)."""
-    say("sudo asks for your password first, before anything changes or shows.")
+    say("sudo may ask for your password now, before anything changes or shows.")
     if run(["sudo", "-v"], check=False).returncode != 0:
         raise SetupError("sudo did not go through. Nothing was changed.")
 

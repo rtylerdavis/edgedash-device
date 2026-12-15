@@ -70,6 +70,10 @@ PICTURES = (
     ("without buffer modifiers", {"WLR_DRM_NO_MODIFIERS": "1"}, {}),
     ("drawn by the processor alone", {"WLR_RENDERER": "pixman"}, {"QT_QUICK_BACKEND": "software"}),
 )
+#: The steps, for those a try did not get to.
+STEPS = ("the driver marks the Edge as no desktop screen", "the desktop offers it for leasing",
+         "the lease is granted", "a picture shows on the Edge", "touch arrives")
+GNOME_STEP = "GNOME sets the Edge for lease"
 #: Kernel lines worth having in the report.
 KERNEL_LINES = re.compile(r"nvidia|edid|\[drm|drm:|amdgpu|i915|\bxe \d|lockdown", re.I)
 REPORT_URL = "https://github.com/rtylerdavis/edgedash-device/issues"
@@ -159,6 +163,30 @@ def scrub(text, words):
 
 
 # -- the report ------------------------------------------------------------------------
+
+def cage_lines(log):
+    """What matters of cage's log: errors, what it runs on, and the app's own
+    complaints. Not the lists of extensions, nor what a lease always brings:
+    no master to drop, and every input device refused but the touchscreen."""
+    out = []
+    for line in log.splitlines():
+        quiet = re.search(r"\[(INFO|DEBUG)\]", line)
+        if (quiet and not re.search(r"GL (vendor|renderer):", line)) or re.search(
+                r"Permission denied|drop master|lease_manager|read-only DRM FD", line):
+            continue
+        if line.strip():
+            out.append(line[:300])
+    return out
+
+
+def counted(lines):
+    """Repeated lines once, with how often they came."""
+    seen = {}
+    for line in lines:
+        seen[line] = seen.get(line, 0) + 1
+    return [line + (f"  ({n} times)" if n > 1 else "") for line, n in seen.items()]
+
+
 
 def nvidia_module(version_text):
     """"open", "closed" or None, from /proc/driver/nvidia/version."""
@@ -459,7 +487,7 @@ class Try:
             self.before = (edge_mutter.layout_without(state), edge_mutter.for_lease_specs(state))
             edge_mutter.set_for_lease(self.connector, True)
             state = edge_mutter.current_state()
-            self.step("GNOME sets the Edge for lease",
+            self.step(GNOME_STEP,
                       edge_mutter.is_for_lease(state, self.connector) is True)
 
     def put_back(self):
@@ -533,12 +561,12 @@ class Try:
             raise Stop("the admin helper did not start")
         if self.method == "edid":
             now = next((c for c in edge_hw.connectors() if c["name"] == self.connector), None)
-            self.step("the driver marks the Edge as no desktop screen",
+            self.step(STEPS[0],
                       bool(ready and now and now["nondesktop"]), f"{time.monotonic() - start:.1f} s")
         else:
             self.take_out()
         client, conn, took = self.offered(device)
-        self.step("the desktop offers it for leasing", client is not None, f"after {took:.1f} s")
+        self.step(STEPS[1], client is not None, f"after {took:.1f} s")
         fd = None
         try:
             try:
@@ -549,7 +577,7 @@ class Try:
                 detail = "no answer"
             except (device.LeaseRefused, OSError, RuntimeError) as e:
                 detail = str(e)
-            self.step("the lease is granted", fd is not None, detail)
+            self.step(STEPS[2], fd is not None, detail)
             tries = []
             for label, cage_env, app_env in PICTURES:
                 shown, detail, tapped = self.picture(device, fd, folder, label, cage_env, app_env)
@@ -561,8 +589,8 @@ class Try:
                 if client.leases[lease]["finished"]:
                     tries.append("the desktop took the lease back")
                     break
-            self.step("a picture shows on the Edge", shown, "; ".join(tries))
-            self.step("touch arrives", tapped is not None,
+            self.step(STEPS[3], shown, "; ".join(tries))
+            self.step(STEPS[4], tapped is not None,
                       f"at {tapped}" if tapped else f"no tap within {TAP_SECONDS} s")
         finally:
             if fd is not None:
@@ -628,21 +656,21 @@ def report(f, attempt=None, problems=(), stopped=""):
     if attempt:
         lines += ["", "== The live try" + (" (GNOME's for-lease setting)" if attempt.method == "mutter"
                                             else " (EDID override)")]
-        lines += [f"{i}. {text}: {result}" + (f" ({detail})" if detail else "")
-                  for i, (text, result, detail) in enumerate(attempt.steps, 1)]
+        wanted = (GNOME_STEP if attempt.method == "mutter" else STEPS[0], *STEPS[1:])
+        done = {text: (result, detail) for text, result, detail in attempt.steps}
+        for i, text in enumerate(wanted, 1):
+            result, detail = done.get(text, ("not reached", ""))
+            lines.append(f"{i}. {text}: {result}" + (f" ({detail})" if detail else ""))
         lines.append(f"stopped at: {stopped}" if stopped else "all steps passed")
         lines.append("put back: " + ("yes" if not problems else "NOT COMPLETELY"))
         lines += [f"  - {p}" for p in problems]
         if attempt.helper and attempt.helper.log:
             lines += ["", "== The admin helper", *attempt.helper.log]
         if attempt.helper and attempt.helper.kernel:
-            lines += ["", "== Kernel, during the try", *attempt.helper.kernel]
-        errors = [x for x in attempt.cage_log.splitlines()
-                  if x.startswith("---") or re.search(r"error|fail|GL (vendor|renderer)|warn", x, re.I)]
-        # Expected with a lease, or of every input device that is not the Edge's.
-        errors = [x for x in errors if not re.search(r"Permission denied|drop master|lease_manager", x)]
-        if errors:
-            lines += ["", "== cage", *errors[-30:]]
+            lines += ["", "== Kernel, during the try", *counted(attempt.helper.kernel)]
+        cage = cage_lines(attempt.cage_log)
+        if cage:
+            lines += ["", "== cage", *cage[-40:]]
     return scrub("\n".join(lines), private_words())
 
 
@@ -650,7 +678,7 @@ def hand_over(text):
     path = pathlib.Path.home() / "xeneon-edge-probe.txt"
     path.write_text(text + "\n")
     say("\n" + "-" * 72 + f"\n{text}\n" + "-" * 72)
-    say(f"\nSaved as {path}. Nothing was sent. Read it, and if you are happy with what is in\n"
+    say(f"\nSaved as ~/{path.name}. Nothing was sent. Read it, and if you are happy with what is in\n"
         f"it, paste it into an issue: {REPORT_URL}")
 
 

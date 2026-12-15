@@ -89,6 +89,52 @@ class Facts(unittest.TestCase):
         self.assertIn("nvidia:      620.73.04, open kernel module, modeset Y", text)
 
 
+class Report(unittest.TestCase):
+    LOG = """--- as device mode draws it
+00:00:00.027 [INFO] [render/egl.c:370] Supported EGL display extensions: EGL_KHR_create_context_no_error
+00:00:00.028 [INFO] [render/gles2/renderer.c:541] GL renderer: NVIDIA GeForce RTX 4070
+00:00:00.030 [ERROR] [libinput] event3: opening input device failed (Permission denied).
+00:00:00.033 [INFO] [types/wlr_drm_lease_v1.c:593] Skipping /dev/dri/card0: failed to get read-only DRM FD
+00:00:00.040 [ERROR] [backend/drm/atomic.c:81] connector DP-3: Atomic commit failed: Invalid argument
+qt.qpa.wayland: Failed to initialize graphics backend
+"""
+
+    def test_cage_lines(self):
+        self.assertEqual([x.split("] ")[-1] for x in probe.cage_lines(self.LOG)],
+                         ["--- as device mode draws it", "GL renderer: NVIDIA GeForce RTX 4070",
+                          "connector DP-3: Atomic commit failed: Invalid argument",
+                          "qt.qpa.wayland: Failed to initialize graphics backend"])
+
+    def test_counted(self):
+        self.assertEqual(probe.counted(["a", "b", "a"]), ["a  (2 times)", "b"])
+
+    def attempt(self, **changes):
+        a = probe.Try(facts(**changes))
+        a.cage_log = self.LOG
+        return a
+
+    def test_steps_not_reached_are_named(self):
+        a = self.attempt()
+        with contextlib.redirect_stdout(io.StringIO()):
+            a.step(probe.STEPS[0], True, "3.2 s")
+            with self.assertRaises(probe.Stop):
+                a.step(probe.STEPS[1], False, "after 15.0 s")
+        text = probe.report(a.f, a, ["something stuck"], probe.STEPS[1])
+        self.assertIn("""1. the driver marks the Edge as no desktop screen: yes (3.2 s)
+2. the desktop offers it for leasing: NO (after 15.0 s)
+3. the lease is granted: not reached
+4. a picture shows on the Edge: not reached
+5. touch arrives: not reached
+stopped at: the desktop offers it for leasing
+put back: NOT COMPLETELY
+  - something stuck""", text)
+        self.assertNotIn("EGL_KHR", text)
+
+    def test_gnome_has_its_own_first_step(self):
+        a = self.attempt(kind="gnome", gi=True)
+        self.assertIn("1. GNOME sets the Edge for lease: not reached", probe.report(a.f, a, [], "x"))
+
+
 class Helper(unittest.TestCase):
     """What runs as root, on a fake kernel and fake folders."""
 

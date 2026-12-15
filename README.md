@@ -53,7 +53,7 @@ setups below, each with a real Edge. Expect rough edges on anything else.
 | **Omarchy 4.6**, Hyprland 0.57 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [Omarchy](docs/setups.md#omarchy) | [report](testing/REPORT-omarchy-boot-service.md) |
 | **Ubuntu 26.04**, GNOME 50 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [GNOME](docs/setups.md#gnome), [Ubuntu](docs/setups.md#ubuntu) | [report](testing/REPORT-ubuntu-gnome-recheck.md) |
 | **Fedora 45**, GNOME 51 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [GNOME](docs/setups.md#gnome), [Fedora](docs/setups.md#fedora) | [report](testing/REPORT-fedora-gnome.md) |
-| Any, the Edge on an **NVIDIA** port | NVIDIA | not tried | | | | | | [graphics](docs/setups.md#graphics) | |
+| Any, the Edge on an **NVIDIA** port | NVIDIA | not tried, [help wanted](docs/setups.md#help-try-it) | | | | | | [graphics](docs/setups.md#graphics) | |
 | **CachyOS**, GNOME | | not tried | | | | | | [GNOME](docs/setups.md#gnome) | |
 
 - **Comes up by itself:** after a reboot or a login, with no replug.

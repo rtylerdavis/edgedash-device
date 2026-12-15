@@ -7,6 +7,7 @@ What is different on each setup, and what to do about it. The
 **Desktops:** [KDE Plasma](#kde-plasma), [GNOME](#gnome), [Hyprland](#hyprland), [others](#other-desktops)
 **Distributions:** [Fedora](#fedora), [Bazzite](#bazzite), [Ubuntu](#ubuntu), [CachyOS](#cachyos), [Omarchy](#omarchy)
 **Hardware:** [graphics](#graphics), [Secure Boot](#secure-boot), [the Edge alone on a GPU](#the-edge-alone-on-a-gpu)
+**Not listed?** [Help try it](#help-try-it)
 
 | | KDE Plasma and Hyprland | GNOME 48 and later |
 |---|---|---|
@@ -135,8 +136,41 @@ been tried. X11 sessions are not supported.
 | xe (Intel) | tried, with Hyprland |
 | nvidia | **not tried with the Edge on an NVIDIA port.** The installer stops there. A laptop with an NVIDIA GPU is fine when its ports hang off the Intel or AMD one, as they did on the Ubuntu laptop |
 
-If you have the Edge on an NVIDIA card and would like to help, please open an
-issue.
+NVIDIA's driver looks as if it could do it. Its
+[source](https://github.com/NVIDIA/open-gpu-kernel-modules) takes the
+kernel's EDID overrides, and it lends out VR headsets on Wayland since
+version 550. That is from reading, though, not from a test. If you have the
+Edge on an NVIDIA card, please [help try it](#help-try-it).
+
+## Help try it
+
+For a computer that is not in the matrix, `edge_probe.py` finds out how far
+device mode gets, without installing it. You need the Edge, another monitor,
+Edge Dash, and KDE Plasma, GNOME or Hyprland on Wayland.
+
+```bash
+git clone https://github.com/rtylerdavis/edgedash-device.git
+cd edgedash-device
+./edge_probe.py          # a report: read-only, no password
+./edge_probe.py try      # a live try, about two minutes
+```
+
+**The report** says whether a live try is possible, and why not if it isn't.
+
+**The live try** shows a number on the Edge for you to type, and a circle to
+tap, and notes which steps work. Then it puts everything back, also when a
+step fails or you press Ctrl+C. It installs nothing: what it needs lies in
+memory, so a restart clears it in any case. It asks for your password, and it
+leaves your other screens alone.
+
+**Please save your work first.** It asks the graphics driver for something
+unusual. Should the screen freeze, wait five minutes, as it goes back by
+itself, and if it does not, restart the computer.
+
+Nothing is sent anywhere. The report is saved as `~/xeneon-edge-probe.txt`,
+without serial numbers, names or addresses. Read it, then paste it into an
+[issue](https://github.com/rtylerdavis/edgedash-device/issues). One that
+stops at the first step helps as much as one that gets through.
 
 ## Secure Boot
 

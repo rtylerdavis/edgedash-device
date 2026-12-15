@@ -185,6 +185,38 @@ class Packages(unittest.TestCase):
                          ["sudo", "apt-get", "install"])
 
 
+class SudoFirst(unittest.TestCase):
+    """Bazzite round 2: uninstall stopped the kiosk before sudo asked, so a
+    cancelled prompt would have left the Edge dark."""
+
+    def setUp(self):
+        self.calls = []
+        self.real_run, self.real_dropin = setup.run, setup.DROPIN
+        setup.DROPIN = pathlib.Path("/nonexistent/10-edge-device.conf")
+
+    def tearDown(self):
+        setup.run, setup.DROPIN = self.real_run, self.real_dropin
+
+    def fake(self, code):
+        def run(cmd, check=True, **kwargs):
+            self.calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, code)
+        setup.run = run
+
+    def test_a_cancelled_prompt_changes_nothing(self):
+        self.fake(1)
+        with self.assertRaisesRegex(setup.SetupError, "Nothing was changed"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            setup.uninstall()
+        self.assertEqual(self.calls, [["sudo", "-v"]])
+
+    def test_sudo_goes_first(self):
+        self.fake(0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            setup.sudo_first()
+        self.assertEqual(self.calls, [["sudo", "-v"]])
+
+
 class Identify(unittest.TestCase):
     def test_a_missing_screen_is_reported(self):
         try:

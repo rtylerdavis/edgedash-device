@@ -579,6 +579,14 @@ def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
         "after you log in again.")
 
 
+def sudo_first():
+    """sudo's password now, before anything changes, so a cancelled prompt
+    leaves everything as it was (and the Edge not dark half way)."""
+    say("sudo asks for your password first, before anything changes.")
+    if run(["sudo", "-v"], check=False).returncode != 0:
+        raise SetupError("sudo did not go through. Nothing was changed.")
+
+
 def install(dry_run, unsupported):
     errors, warnings, kind, (packages, manager) = preflight(unsupported)
     for warning in warnings:
@@ -668,6 +676,7 @@ def install(dry_run, unsupported):
             say(f"  - {step}")
         return 0
 
+    sudo_first()
     copy_files()
 
     DROPIN.parent.mkdir(parents=True, exist_ok=True)
@@ -678,7 +687,7 @@ def install(dry_run, unsupported):
     run(["systemctl", "--user", "try-restart", LOCK_UNIT_NAME], check=False)
 
     if gnome:
-        say("Now the touch rule; sudo asks for your password.")
+        say("Now the touch rule, with sudo.")
         run(["sudo", "bash", str(TARGET / "root-setup.sh"), "touch-install"])
         if not already:
             keep_gnome_setting(connector, True)
@@ -699,7 +708,7 @@ def install(dry_run, unsupported):
         for device in touch:
             clear_kde_touch_switch_off(device)
 
-    say("Now the root part; sudo asks for your password.")
+    say("Now the root part, with sudo.")
     run(["sudo", "bash", str(TARGET / "root-setup.sh"), "install", connector])
     run(["systemctl", "--user", "restart", KIOSK_UNIT])
     # With no reboot to come, the lock watcher would otherwise wait for the
@@ -721,32 +730,35 @@ def uninstall():
     method = installed_method()
     settings = dropin_settings(DROPIN.read_text()) if method else {}
     connector = settings.get("EDGE_CONNECTOR")
+    sudo_first()
     run(["systemctl", "--user", "disable", "--now", LOCK_UNIT_NAME], check=False,
         capture_output=True)
     # The lease goes back before the Edge is taken into the desktop again
     # (on GNOME at 100%).
     run(["systemctl", "--user", "stop", KIOSK_UNIT], check=False)
-    if method == "mutter":
-        leased = gnome_edge_for_lease()
-        if leased:
-            keep_gnome_setting(leased, False)
-    for path in (LOCK_UNIT, DROPIN):
-        path.unlink(missing_ok=True)
     try:
-        DROPIN.parent.rmdir()
-    except OSError:
-        pass
-    run(["systemctl", "--user", "daemon-reload"])
+        if method == "mutter":
+            leased = gnome_edge_for_lease()
+            if leased:
+                keep_gnome_setting(leased, False)
+        for path in (LOCK_UNIT, DROPIN):
+            path.unlink(missing_ok=True)
+        try:
+            DROPIN.parent.rmdir()
+        except OSError:
+            pass
+        run(["systemctl", "--user", "daemon-reload"])
 
-    if method == "mutter":
-        say("Now the touch rule; sudo asks for your password.")
-        run(["sudo", "bash", str(HERE / "root-setup.sh"), "touch-uninstall"])
-        run(["systemctl", "--user", "start", KIOSK_UNIT], check=False)
-    else:
-        for device in edge_hw.touch_devices():
-            clear_kde_touch_switch_off(device)
-        say("Now the root part; sudo asks for your password.")
-        run(["sudo", "bash", str(HERE / "root-setup.sh"), "uninstall"])
+        if method == "mutter":
+            say("Now the touch rule, with sudo.")
+            run(["sudo", "bash", str(HERE / "root-setup.sh"), "touch-uninstall"])
+        else:
+            for device in edge_hw.touch_devices():
+                clear_kde_touch_switch_off(device)
+            say("Now the root part, with sudo.")
+            run(["sudo", "bash", str(HERE / "root-setup.sh"), "uninstall"])
+    finally:
+        # As a window again, or, if this stopped half way, as it was.
         run(["systemctl", "--user", "start", KIOSK_UNIT], check=False)
 
     for name in (*FILES, "lease_shim.so"):

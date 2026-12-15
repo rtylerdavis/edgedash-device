@@ -360,6 +360,8 @@ def confirm(connector, python):
 
         say(f"A code is now showing full screen on {connector}.")
         say("Look at your Xeneon Edge and type the code you see there, then Enter.")
+        say("If the code window took the keyboard (Hyprland gives it the focus), type it "
+            "there instead; either works.")
         say("If the code is on another screen, or on none, just press Enter to cancel.")
         stdin = Lines(sys.stdin.fileno())
         attempts = 0

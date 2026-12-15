@@ -24,8 +24,7 @@ Window {
     property string number: ""
     property int taps: 0
     signal tapped(real x, real y)
-    visible: true
-    visibility: Window.FullScreen
+    visible: false
     color: "#0b2a4a"
     Row {
         anchors.centerIn: parent
@@ -83,6 +82,11 @@ def main():
     # From the render thread, so queued onto this one.
     window.frameSwapped.connect(frame, Qt.ConnectionType.QueuedConnection)
     window.tapped.connect(lambda x, y: say(f"tap {x:.0f} {y:.0f}"))
+    # Mapped first, full screen after: cage 0.2 (Ubuntu 26.04) aborts when a
+    # window asks for full screen before its first commit, as the kiosk
+    # found (testing/REPORT-gnome-install.md, 1).
+    window.show()
+    QTimer.singleShot(0, window.showFullScreen)
     QTimer.singleShot(LIFETIME_MS, app.quit)
     return app.exec()
 

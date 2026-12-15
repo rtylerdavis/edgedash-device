@@ -67,8 +67,11 @@ class Facts(unittest.TestCase):
 
     def test_nothing_in_the_way(self):
         self.assertEqual(probe.blockers(facts()), [])
-        # GNOME needs no override from the kernel.
-        self.assertEqual(probe.blockers(facts(kind="gnome", override=False, gi=True)), [])
+
+    def test_not_on_gnome_for_now(self):
+        # It crashed GNOME 50.1. GNOME needs no override, so that is no reason.
+        (why,) = probe.blockers(facts(kind="gnome", override=False, gi=True))
+        self.assertIn("switched off on GNOME", why)
 
     def test_never_the_only_screen(self):
         (why,) = probe.blockers(facts(others=[]))

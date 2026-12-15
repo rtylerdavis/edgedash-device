@@ -292,6 +292,10 @@ def blockers(f):
         out.append("This is no Wayland session, and only Wayland desktops lend out screens.")
     if f["kind"] is None:
         out.append(f"The desktop ({f['desktop']}) is none of KDE Plasma, GNOME and Hyprland.")
+    if f["kind"] == "gnome":
+        # 2026-12-15, GNOME 50.1 on Ubuntu 26.04: the session crashed.
+        out.append("The live try is switched off on GNOME for now: it crashed the desktop once, "
+                   "and the cause is still being looked into. The report above is useful all the same.")
     if f["kind"] not in (None, "gnome") and not f["override"]:
         out.append("The kernel was built without EDID override support "
                    "(CONFIG_DRM_LOAD_EDID_FIRMWARE).")

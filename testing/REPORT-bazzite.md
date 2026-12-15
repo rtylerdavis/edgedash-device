@@ -266,6 +266,24 @@ Checks:
 
 Detection: `/run/ostree-booted` exists, and there's no grubby. `rpm-ostree kargs` and `initramfs-etc` both work through polkit for wheel too, but the round used sudo.
 
+### 3.7 rpm-ostree details for the backend (asked after the round, read only)
+
+- **kargs options** in rpm-ostree 2026.3:
+  - `--append-if-missing=KEY=VALUE` and `--delete-if-present=KEY=VALUE`. The help says the first checks only the KEY. So when `drm.edid_firmware` already names another connector, it would do nothing: a move to another port needs `--replace=KEY=VALUE=NEWVALUE`, or a delete and an append. Untested.
+  - Also `--replace`, `--deploy-index`, `--import-proc-cmdline`, `--unchanged-exit-77` and `--reboot`.
+  - There is no `--dry-run`.
+- **initramfs-etc options:** `--track`, `--untrack`, `--untrack-all`, `--force-sync` ("Deploy a new tree with the latest tracked /etc files"), `--unchanged-exit-77` and `--reboot`. A changed override file needs `--force-sync`, since the tracked copy is taken when a deployment is made.
+- **`rpm-ostree initramfs-etc` with no arguments**, as the user, prints "No tracked files." and exits 0. Its output with files tracked wasn't seen.
+- **`rpm-ostree status --json`:**
+  - Each deployment has `booted`, `staged` and `pinned`.
+  - The tracked files are under `initramfs-etc`, a list of paths. The key is missing entirely when nothing is tracked.
+  - After the undo: booted `(True, False, False, None)`, and the rollback `(False, False, False, ['/etc/firmware/edid/xeneon-edge-nondesktop.bin'])`.
+  - Kernel arguments are not in it; `rpm-ostree kargs` prints them.
+- **dnf on Bazzite:**
+  - `/usr/bin/dnf` (dnf5 5.4.9.0), `dnf5` and `pkexec` all exist.
+  - `/usr/bin/dnf` is a Bazzite wrapper. For `install`, `in`, `remove` or `rm` it prints "ERROR: Fedora Atomic images utilize rpm-ostree instead (and is discouraged to use).", opens Bazzite's software docs in the browser, and exits 1. It passes those through only inside a container or with a usroverlay.
+  - So `command -v dnf` succeeds, and a `dnf install` offer would fail. The installer has to check `/run/ostree-booted` before it looks for dnf, and offer `rpm-ostree install ...` with a reboot instead.
+
 ## 4. Smaller observations
 
 - **Bazzite oddity:** at every login, SDDM's `wayland-session` (xdm_t) is denied `execute`/`getattr` on /var/home/linuxbrew/.linuxbrew/Homebrew/bin/brew (home_root_t). That's the profile's brew shellenv. Not ours.

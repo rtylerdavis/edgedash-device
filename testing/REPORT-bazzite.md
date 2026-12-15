@@ -8,7 +8,7 @@ Tested 2026-12-14 on the user's Dell Pro 16 Plus, following testing/HANDOFF-bazz
 - **Where the file lives:** `/usr/lib/firmware` is read-only, so it goes under `/etc/firmware`, with `firmware_class.path=/etc/firmware`. That works live and from boot.
 - **Packages:** cage 0.3.1 and gcc 16 are already in the Bazzite image, so nothing needs layering.
 - **The only package gap:** Edge Dash's install.sh offers `rpm-ostree install uv && systemctl reboot` for uv, where `brew install uv` needs no reboot.
-- **Behaviour:** lease, touch, lock, suspend and replug all behave as on Fedora KDE. SDDM leaves the Edge black.
+- **Behaviour:** lease, touch, lock, suspend and replug all behave as on Fedora KDE. The login screen (Plasma Login Manager) leaves the Edge black.
 - **New:**
   - amdgpu logs three `dpcd_set_link_settings` errors on every hotplug of the Edge. They're harmless.
   - The round's two rpm-ostree reboots pushed out the user's previous-image rollback.
@@ -20,7 +20,8 @@ Tested 2026-12-14 on the user's Dell Pro 16 Plus, following testing/HANDOFF-bazz
 - **System:**
   - Bazzite 45.20261207 (Kinoite), image `ostree-image-signed:docker://ghcr.io/ublue-os/bazzite:stable`. Plain `bazzite`, not `-deck` or `-gnome`.
   - Fedora 45. Kernel 7.3.6-ogc4.1.fc45, with CONFIG_DRM_LOAD_EDID_FIRMWARE=y.
-- **Desktop:** Plasma 6.8.4 and KWin 6.8.4, KDE Wayland session, SDDM.
+- **Desktop:** Plasma 6.8.4 and KWin 6.8.4, KDE Wayland session.
+- **Login screen:** Plasma Login Manager 6.8.4 (plasmalogin.service); SDDM is not installed.
 - **Boot tooling:**
   - rpm-ostree 2026.3. Boots through ostree's own BLS entries; **no grubby**.
   - dracut and lsinitrd are present. The initramfs (`/usr/lib/modules/<kver>/initramfs.img`, 255 MB) is mode 0600, so `lsinitrd` needs sudo.
@@ -130,7 +131,7 @@ Commands (user, with sudo), timed:
   - initramfs-etc doesn't rebuild the initramfs. It adds the file as an overlay to a new commit (bec10d9 on base fc161b7).
 - **Reboot (about 20:02):**
   - At shutdown the Edge went black before the laptop's screen.
-  - It stayed black through boot and **through SDDM**, until login.
+  - It stayed black through boot and **through the login screen**, until login.
 - **After login:**
   - `/proc/cmdline` has both arguments, and the booted deployment shows InitramfsEtc.
   - `edge_hw.py find`: DP-1 nondesktop true, active_override DP-1.
@@ -196,7 +197,7 @@ amdgpu 0000:c5:00.0: [drm] *ERROR* dpcd_set_link_settings:1123: core_link_write_
 ... :1128: ... (DP_LANE_COUNT_SET) failed
 ... :1156: ... (DP_LINK_BW_SET) failed
 ```
-- When they appear: on every hotplug of the Edge with the override active, 1 to 2 s after the plug-in, both times, before any lease.
+- When they appear: on every hotplug of the Edge, 1 to 2 s after the plug-in. That includes the plug-ins at 19:40 and 19:51, when the Edge was an ordinary monitor and no override existed, so the override is not the cause.
 - When they don't: on lease modesets, at boot, or on suspend and resume.
 - No earlier round had them, including CachyOS KDE on Intel. Nothing visible came of them, and the Edge always lit up.
 
@@ -286,7 +287,7 @@ Detection: `/run/ostree-booted` exists, and there's no grubby. `rpm-ostree kargs
 
 ## 4. Smaller observations
 
-- **Bazzite oddity:** at every login, SDDM's `wayland-session` (xdm_t) is denied `execute`/`getattr` on /var/home/linuxbrew/.linuxbrew/Homebrew/bin/brew (home_root_t). That's the profile's brew shellenv. Not ours.
+- **Bazzite oddity:** at every login, Plasma Login Manager's `wayland-session` (xdm_t) is denied `execute`/`getattr` on /var/home/linuxbrew/.linuxbrew/Homebrew/bin/brew (home_root_t). That's the profile's brew shellenv. Not ours.
 - KDE's new-display popup came up on the first plug of the Edge only.
 - The touch controller drops off USB and comes back around every kiosk start and stop, and whenever the Edge has no picture. It returns 1 to 2 s after a modeset.
 - The kernel's USB log prints the Edge's and the touch controller's USB serials in plain text. They're left out here.

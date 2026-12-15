@@ -258,7 +258,7 @@ After the reboot and login:
 - touch works, and lock and unlock behave as in step 4 (the lock watcher by
   hand again);
 - suspend and wake once: the dashboard comes back;
-- what the login screen (SDDM) shows on the Edge.
+- what the login screen shows on the Edge.
 
 If Bazzite has an update waiting (`rpm-ostree upgrade --check`), ask the
 user whether to apply it now. It is the best test that an image update

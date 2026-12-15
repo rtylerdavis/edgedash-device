@@ -21,7 +21,7 @@ anything not in the table.
 
 | Distribution | Desktop | Graphics | How the Edge is kept out | Result | Report |
 |---|---|---|---|---|---|
-| Fedora 45 | KDE Plasma 6 | AMD (amdgpu) | EDID override, grubby and dracut | in daily use | |
+| Fedora 45, Secure Boot on | KDE Plasma 6.8 | AMD (amdgpu) | EDID override, grubby and dracut, then through the boot service | in daily use | [fedora-desktop-boot-service](testing/REPORT-fedora-desktop-boot-service.md) |
 | Ubuntu 26.04 | GNOME 50 | Intel (i915), NVIDIA hybrid laptop | GNOME's for-lease setting | works | [gnome-install](testing/REPORT-gnome-install.md) |
 | Omarchy 4.6 (Arch) | Hyprland 0.57 | Intel (xe) | EDID override, Limine and mkinitcpio, then through the boot service | works | [omarchy-boot-service](testing/REPORT-omarchy-boot-service.md), [hyprland-install](testing/REPORT-hyprland-install.md) |
 | CachyOS | Hyprland 0.57 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-hyprland](testing/REPORT-cachyos-hyprland.md) |
@@ -32,14 +32,14 @@ anything not in the table.
 The other KDE and Hyprland rounds put the override on the kernel command
 line, as the installer did until now. It now puts it in place with a boot
 service instead (see How it works), which has been tried with KDE on
-Bazzite (AMD) and CachyOS (Intel i915), and with Hyprland on Omarchy (Intel
-xe). On CachyOS and Omarchy, installing it also moved an older version's
-Limine setup over.
+Fedora and Bazzite (AMD) and CachyOS (Intel i915), and with Hyprland on
+Omarchy (Intel xe). Secure Boot can stay on: the Fedora machine has it on.
+Installing it over an older version also moved that version's setup over,
+from grubby and dracut on Fedora, and from Limine on CachyOS and Omarchy.
 
-Next to try: the boot service with Secure Boot on, and moving an older
-version's grubby and dracut setup over; CachyOS with GNOME; and an NVIDIA
-card driving the Edge. Earlier rounds, done by hand before the
-installer covered them, are in [testing/](testing/).
+Next to try: CachyOS with GNOME, and an NVIDIA card driving the Edge.
+Earlier rounds, done by hand before the installer covered them, are in
+[testing/](testing/).
 
 The installer handles:
 - **KDE Plasma and Hyprland on any distribution with systemd**, with the
@@ -310,7 +310,7 @@ back when they end.
 - On KDE, a suspend takes about 5 s longer in device mode: KWin holds the
   suspend back to turn its screens off and, with the Edge out of the
   desktop, waits until logind's 5 s limit runs out. The Edge goes dark at
-  once all the same. Seen on Bazzite and Fedora with KWin 6.8.
+  once all the same. Seen on Bazzite, Fedora and CachyOS with KWin 6.8.
 - On KDE, turning the screens off without locking (idle power-off) leaves
   the Edge on. GNOME says when it blanks its screens, and the Edge goes dark
   with them.

@@ -21,6 +21,5 @@ Edge serial numbers and machine ids are left out of all of them.
 | [REPORT-bazzite-2.md](REPORT-bazzite-2.md) | The same Bazzite laptop: the installer with the boot service, live install and uninstall, boots with and without the Edge, and a move between ports | [HANDOFF-bazzite-2.md](HANDOFF-bazzite-2.md) |
 | [REPORT-omarchy-boot-service.md](REPORT-omarchy-boot-service.md) | The Omarchy laptop: the boot service on Hyprland and Intel xe, installed over the older Limine setup, and live install and uninstall under Hyprland | [HANDOFF-omarchy-boot-service.md](HANDOFF-omarchy-boot-service.md) |
 | [REPORT-cachyos-boot-service.md](REPORT-cachyos-boot-service.md) | The CachyOS laptop: the boot service with KDE on Intel i915, installed over the older Limine setup (no unified kernel images), and sudo's password before the code window | [HANDOFF-cachyos-boot-service.md](HANDOFF-cachyos-boot-service.md) |
+| [REPORT-fedora-desktop-boot-service.md](REPORT-fedora-desktop-boot-service.md) | The developer's own desktop, Fedora 45, KDE Plasma 6.8, AMD, in daily use since the first version: the boot service with Secure Boot on, installed over the older grubby and dracut setup | (none: developed and tested on the same machine) |
 
-The developer's own setup (Fedora 45, KDE Plasma 6, AMD) has run device mode
-daily since the first version; it has no report of its own.

@@ -332,7 +332,9 @@ def edge_moved_to(connectors=None):
     Device mode is set up for one connector: the drop-in names it, GNOME's
     monitors.xml keeps it for lease by its name, and the EDID override is
     given per connector. An Edge that comes back on another one is an
-    ordinary monitor there until install moves device mode along.
+    ordinary monitor there until install moves device mode along, or, with
+    the EDID override, until the next boot, when the boot service moves the
+    override with it.
     """
     if connectors is None:
         connectors = edge_hw.connectors()
@@ -647,9 +649,12 @@ def kiosk(cmd):
                 continue
             moved = edge_moved_to()
             if moved:
+                how = (f"./edge_setup.py install moves device mode to {moved}"
+                       if METHOD == "mutter" else
+                       f"the boot service moves the override to {moved} at the next "
+                       "boot, and ./edge_setup.py install moves device mode there now")
                 log(f"the Edge is on {moved} now, and device mode is set up for "
-                    f"{CONNECTOR}; running the kiosk the old way. "
-                    f"./edge_setup.py install moves device mode to {moved}")
+                    f"{CONNECTOR}; running the kiosk the old way. {how}")
             else:
                 log(f"the Edge is an ordinary monitor ({how_kept_out(False)}); "
                     "running the kiosk the old way")

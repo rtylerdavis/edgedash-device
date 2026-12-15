@@ -806,10 +806,13 @@ def status():
                 + (", override active" if c["name"] == active else "")
                 + (", set for lease in GNOME" if for_lease else ""))
             if c["edge"] and connector and c["name"] != connector:
+                how = ("" if method == "mutter" or c["nondesktop"] else
+                       "the boot service moves the override there at the next boot, "
+                       "and ")
                 say(f"  device mode is set up for {connector}, and the Edge is on "
                     f"{c['name']}: the launcher leases it there if it is offered, and "
-                    "otherwise shows the dashboard as a window; ./edge_setup.py install "
-                    f"moves device mode to {c['name']}")
+                    f"otherwise shows the dashboard as a window; {how}./edge_setup.py "
+                    f"install moves device mode to {c['name']}")
             if gnome_state and c["edge"]:
                 if edge_mutter.switched_off(gnome_state, c["name"]):
                     say(f"  GNOME has {c['name']} switched off, not set for lease (saving a "

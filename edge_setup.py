@@ -15,10 +15,11 @@ is. --dry-run stops after that and prints what install would do.
 --unsupported skips the distribution, desktop and GPU checks, for testing
 elsewhere.
 
-On KDE and Hyprland the Edge is kept out of the desktop by an EDID override
-from boot on, set up with Fedora's grubby and dracut or with Limine and
-mkinitcpio (Omarchy, CachyOS); on GNOME 48 and later by GNOME's own for-lease
-setting, with no boot changes (edge_mutter.py).
+On KDE and Hyprland the Edge is kept out of the desktop by an EDID override,
+which a boot service puts in place before any login, with nothing on the
+kernel command line or in the initramfs; install and uninstall switch the
+Edge over at once. On GNOME 48 and later GNOME's own for-lease setting does
+it, with no root part but the touch rule (edge_mutter.py).
 
 Standard library only, and on GNOME PyGObject. See README.md.
 """
@@ -50,34 +51,45 @@ KIOSK_UNIT = "edge-kiosk.service"
 
 #: What install copies into TARGET; lease_shim.so is built there.
 FILES = ("edge_device.py", "edge_hw.py", "edge_mutter.py", "edge_setup.py", "identify.py",
-         "lease_shim.c", "root-setup.sh", "71-xeneon-edge-touch.rules", "README.md")
-#: The desktops it knows, and what has been tried: for the EDID override the
-#: desktop and its boot side, for GNOME the desktop alone.
+         "lease_shim.c", "root-setup.sh", "71-xeneon-edge-touch.rules",
+         "72-xeneon-edge-hotplug.rules", "README.md")
 DESKTOPS = {"kde": "KDE Plasma", "hyprland": "Hyprland", "gnome": "GNOME"}
-TRIED = {("kde", "fedora"), ("kde", "limine"), ("hyprland", "limine"), ("gnome", None)}
+#: Where the boot service has been tried, as desktop and GPU driver. Before
+#: it, the override went on the kernel command line, which KDE and Hyprland
+#: ran with on amdgpu, i915 and xe (testing/).
+SERVICE_TRIED = {("kde", "amdgpu")}
+#: The service's copy of edge_hw.py (root-setup.sh's LIB).
+SERVICE_HW = pathlib.Path("/usr/local/lib/xeneon-edge/edge_hw.py")
+#: What older versions set up for the kernel command line, which install
+#: replaces with the boot service (root-setup.sh's remove_old).
+OLD_SETUP = (pathlib.Path("/usr/lib/firmware/edid") / edge_hw.FIRMWARE_NAME,
+             pathlib.Path("/etc/dracut.conf.d/90-xeneon-edge-edid.conf"),
+             pathlib.Path("/etc/mkinitcpio.conf.d/90-xeneon-edge-edid.conf"),
+             pathlib.Path("/etc/limine-entry-tool.d/90-xeneon-edge.conf"))
 #: Commands each desktop needs (gdbus for the lock watcher's signals).
 COMMANDS = {"kde": ("cage", "gcc", "gdbus", "kwriteconfig6", "kreadconfig6", "sudo", "systemctl"),
             "hyprland": ("cage", "gcc", "gdbus", "sudo", "systemctl"),
             "gnome": ("cage", "gcc", "gdbus", "gnome-shell", "sudo", "systemctl"),
             None: ("cage", "gcc", "gdbus", "sudo", "systemctl")}
-#: The boot sides root-setup.sh knows for the EDID override, by their tools.
-BOOT_COMMANDS = {"fedora": ("grubby", "dracut", "lsinitrd"),
-                 "limine": ("limine-update", "mkinitcpio", "lsinitcpio")}
-BOOT_NAMES = {"fedora": "grubby and dracut", "limine": "Limine and mkinitcpio"}
 #: The packages that provide what device mode itself needs, by package
-#: manager. "gi" is PyGObject, which GNOME's path imports. Desktop and boot
-#: tools (KDE's, GNOME's, grubby, Limine) are the system's, not installed here.
+#: manager. "gi" is PyGObject, which GNOME's path imports. Desktop tools
+#: (KDE's, GNOME's) are the system's, not installed here.
 PACKAGES = {
     "dnf": {"cage": "cage", "gcc": "gcc", "gdbus": "glib2", "gi": "python3-gobject"},
     "apt": {"cage": "cage", "gcc": "build-essential", "gdbus": "libglib2.0-bin",
             "gi": "python3-gi"},
     "pacman": {"cage": "cage", "gcc": "gcc", "gdbus": "glib2", "gi": "python-gobject"},
 }
+PACKAGES["rpm-ostree"] = PACKAGES["dnf"]
 INSTALL_COMMANDS = {
     "dnf": ["sudo", "dnf", "install", "-y"],
     "apt": ["sudo", "apt-get", "install", "-y"],
     "pacman": ["sudo", "pacman", "-S", "--needed", "--noconfirm"],
+    "rpm-ostree": ["sudo", "rpm-ostree", "install"],
 }
+#: There since boot on image-based systems (Bazzite, Fedora Atomic), where
+#: dnf cannot install and packages are layered with rpm-ostree.
+OSTREE_BOOTED = pathlib.Path("/run/ostree-booted")
 #: GNOME's for-lease setting came with GNOME 48.
 GNOME_MIN = 48
 MONITORS_XML = CONFIG / "monitors.xml"
@@ -150,12 +162,23 @@ def desktop(current=None):
     return None
 
 
-def boot_side(which=shutil.which):
-    """"fedora" or "limine", the boot side root-setup.sh would use, or None."""
-    for name, commands in BOOT_COMMANDS.items():
-        if all(which(c) for c in commands):
-            return name
-    return None
+def old_setup(files=OLD_SETUP, cmdlines=None):
+    """What an older version set up for the kernel command line: its files,
+    and the argument where it wrote it (grubby's boot entries, where they
+    can be read, /etc/kernel/cmdline and /etc/default/grub). Not the running
+    kernel's: that keeps it until the next boot, removed or not."""
+    found = [str(path) for path in files if path.exists()]
+    if cmdlines is None:
+        cmdlines = [pathlib.Path("/etc/kernel/cmdline"), pathlib.Path("/etc/default/grub"),
+                    *sorted(pathlib.Path("/boot/loader/entries").glob("*.conf"))]
+    for path in cmdlines:
+        try:
+            words = path.read_text().replace('"', " ").split()
+        except OSError:
+            continue
+        found += [w for w in words if w.startswith("drm.edid_firmware=")
+                  and w.endswith("/" + edge_hw.FIRMWARE_NAME) and w not in found]
+    return found
 
 
 def gnome_version(text):
@@ -167,8 +190,14 @@ def gnome_version(text):
     return None
 
 
-def package_manager(which=shutil.which):
-    """"dnf", "apt" or "pacman", whichever this system has, or None."""
+def package_manager(which=shutil.which, ostree=None):
+    """"dnf", "apt", "pacman" or "rpm-ostree", whichever this system uses,
+    or None."""
+    if ostree is None:
+        ostree = OSTREE_BOOTED.exists()
+    if ostree:
+        # Bazzite's dnf is a wrapper that refuses to install.
+        return "rpm-ostree" if which("rpm-ostree") else None
     for name, command in (("dnf", "dnf"), ("apt", "apt-get"), ("pacman", "pacman")):
         if which(command):
             return name
@@ -194,6 +223,13 @@ def offer_packages(packages, manager, dry_run):
     """Install the packages device mode needs, once the user agrees."""
     command = install_command(manager, packages)
     say(f"Device mode needs packages that are not installed: {', '.join(packages)}.")
+    if manager == "rpm-ostree":
+        # Layered packages arrive with the next boot, so this run cannot go on.
+        if dry_run:
+            say(f"install would stop and ask you to run: {' '.join(command)}, and reboot")
+            return
+        raise SetupError(f"On this image-based system, add them with:\n  {' '.join(command)}\n"
+                         "then reboot and run this again.")
     if dry_run:
         say(f"install would offer to run: {' '.join(command)}")
         return
@@ -214,8 +250,8 @@ def offer_packages(packages, manager, dry_run):
 
 def preflight(unsupported):
     """Problems that stop the install, warnings that do not, the desktop
-    ("kde", "gnome", "hyprland", or None with --unsupported), the boot side
-    ("fedora", "limine", or None on GNOME), and the packages to offer."""
+    ("kde", "gnome", "hyprland", or None with --unsupported), and the
+    packages to offer."""
     errors, warnings = [], []
     if os.geteuid() == 0:
         errors.append("Run this as yourself, not with sudo; it asks for sudo when it needs it.")
@@ -226,15 +262,12 @@ def preflight(unsupported):
         (warnings if unsupported else errors).append(
             "Only KDE Plasma, Hyprland and GNOME have been tried so far.")
     missing = [c for c in COMMANDS[kind] if shutil.which(c) is None]
-    boot = None
-    if kind != "gnome":
-        boot = boot_side()
-        if boot is None:
-            errors.append("The EDID override is set up with grubby and dracut (Fedora) or "
-                          "with Limine and mkinitcpio (Omarchy), and neither was found.")
-    if kind is not None and (kind, boot) not in TRIED and not (kind != "gnome" and boot is None):
-        warnings.append(f"{DESKTOPS[kind]} with {BOOT_NAMES[boot]} has not been tried yet; "
-                        "an issue with how it went is welcome.")
+    if kind != "gnome" and not pathlib.Path(edge_hw.EDID_PARAM).exists():
+        errors.append("This kernel cannot load an EDID override (it was built without "
+                      "CONFIG_DRM_LOAD_EDID_FIRMWARE).")
+    if kind != "gnome" and not pathlib.Path("/run/systemd/system").is_dir():
+        errors.append("The EDID override is put in place by a systemd service, and this "
+                      "system does not run systemd.")
     if kind == "gnome" and "gnome-shell" not in missing:
         version = gnome_version(run(["gnome-shell", "--version"], check=False,
                                     capture_output=True).stdout)
@@ -250,7 +283,7 @@ def preflight(unsupported):
         errors.append(f"Missing commands: {', '.join(names)}.")
     if kiosk_unit_file() is None:
         errors.append(f"Edge Dash's {KIOSK_UNIT} was not found; install Edge Dash first.")
-    return errors, warnings, kind, boot, (packages, manager)
+    return errors, warnings, kind, (packages, manager)
 
 
 def find_edge(connectors, active):
@@ -539,7 +572,7 @@ def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
 
 
 def install(dry_run, unsupported):
-    errors, warnings, kind, boot, (packages, manager) = preflight(unsupported)
+    errors, warnings, kind, (packages, manager) = preflight(unsupported)
     for warning in warnings:
         say(f"warning: {warning}")
     if errors:
@@ -547,7 +580,7 @@ def install(dry_run, unsupported):
     if packages:
         offer_packages(packages, manager, dry_run)
         if not dry_run:
-            errors, _, kind, boot, (packages, manager) = preflight(unsupported)
+            errors, _, kind, (packages, manager) = preflight(unsupported)
             if errors or packages:
                 raise SetupError("\n".join(errors) or "The packages are still missing: "
                                  + ", ".join(packages))
@@ -574,6 +607,12 @@ def install(dry_run, unsupported):
     elif driver not in DRIVERS_TRIED:
         say(f"note: the Edge's GPU uses {driver}; so far only {', '.join(sorted(DRIVERS_TRIED))} "
             "has been tried.")
+    if not gnome and (kind, driver) not in SERVICE_TRIED:
+        tried = ", ".join(f"{DESKTOPS[k]} on {d}" for k, d in sorted(SERVICE_TRIED))
+        say(f"note: the boot service that puts the EDID override in place has been tried with "
+            f"{tried} so far. If the Edge is not a device after this, or after the next boot, "
+            "an issue with `./edge_setup.py status` is welcome.")
+    old = [] if gnome else old_setup()
 
     command = kiosk_exec(kiosk_unit_file().read_text())
     if not command:
@@ -607,8 +646,14 @@ def install(dry_run, unsupported):
         if kind == "kde":
             plan += ["switch KDE's use of the touchscreen back on, if an older version "
                      "switched it off"]
-        plan += [f"with sudo: root-setup.sh install {connector} (EDID override, kernel "
-                 f"argument and initramfs through {BOOT_NAMES[boot]}, touch udev rule)"]
+        plan += [f"with sudo: root-setup.sh install {connector}: the EDID override in "
+                 f"{edge_hw.OVERRIDE}, the boot service that puts it in place before any login "
+                 "(xeneon-edge-device.service), and the touch and hotplug udev rules; the Edge "
+                 "then switches over at once"]
+        if old:
+            plan += ["with sudo: remove what an older version set up for the kernel command line "
+                     f"({', '.join(old)}), and rebuild the boot images without it"]
+        plan += [f"restart {KIOSK_UNIT} and {LOCK_UNIT_NAME}"]
     if dry_run:
         say("Dry run; install would:")
         for step in plan:
@@ -648,18 +693,19 @@ def install(dry_run, unsupported):
 
     say("Now the root part; sudo asks for your password.")
     run(["sudo", "bash", str(TARGET / "root-setup.sh"), "install", connector])
+    run(["systemctl", "--user", "restart", KIOSK_UNIT])
+    # With no reboot to come, the lock watcher would otherwise wait for the
+    # next login.
+    run(["systemctl", "--user", "restart", LOCK_UNIT_NAME])
 
     say()
-    if already:
-        say(f"Updated. Restart the kiosk to use the new files: systemctl --user restart {KIOSK_UNIT}")
+    now = next((c for c in edge_hw.connectors() if c["name"] == connector), None)
+    if now is not None and now["nondesktop"]:
+        say("Updated." if already else
+            "Done. The Edge is a device now, with the dashboard on it; no reboot needed.")
     else:
-        say("Done. Reboot, and the Edge comes up as a device.")
-        say("If a screen stays dark after the reboot, see 'If a monitor goes dark' in README.md:")
-        if boot == "limine":
-            say("in Limine's menu, boot a snapshot from before the install, or press e on the "
-                "entry and delete the drm.edid_firmware=... argument.")
-        else:
-            say("at the boot menu press e and delete the drm.edid_firmware=... argument.")
+        say("Done, but the Edge did not switch over now (see above). It does at the next "
+            "boot, or when you replug it.")
     return 0
 
 
@@ -669,10 +715,10 @@ def uninstall():
     connector = settings.get("EDGE_CONNECTOR")
     run(["systemctl", "--user", "disable", "--now", LOCK_UNIT_NAME], check=False,
         capture_output=True)
+    # The lease goes back before the Edge is taken into the desktop again
+    # (on GNOME at 100%).
+    run(["systemctl", "--user", "stop", KIOSK_UNIT], check=False)
     if method == "mutter":
-        # The lease goes back before GNOME is asked to take the Edge into the
-        # layout again, at 100%.
-        run(["systemctl", "--user", "stop", KIOSK_UNIT], check=False)
         leased = gnome_edge_for_lease()
         if leased:
             keep_gnome_setting(leased, False)
@@ -693,6 +739,7 @@ def uninstall():
             clear_kde_touch_switch_off(device)
         say("Now the root part; sudo asks for your password.")
         run(["sudo", "bash", str(HERE / "root-setup.sh"), "uninstall"])
+        run(["systemctl", "--user", "start", KIOSK_UNIT], check=False)
 
     for name in (*FILES, "lease_shim.so"):
         (TARGET / name).unlink(missing_ok=True)
@@ -710,8 +757,10 @@ def uninstall():
                 "another port or set of monitors, so plugged in that way it stays dark. "
                 "Plug it in that way and switch it on in Settings > Displays, which saves "
                 "it as an ordinary monitor.")
+    elif any(c["connected"] and c["edge"] and c["nondesktop"] for c in edge_hw.connectors()):
+        say("Removed, but the Edge is still a device until you replug it or reboot.")
     else:
-        say("Removed. Reboot, and the Edge is an ordinary monitor again.")
+        say("Removed. The Edge is an ordinary monitor again.")
     return 0
 
 
@@ -800,9 +849,13 @@ def update():
     run(["systemctl", "--user", "daemon-reload"])
     run(["systemctl", "--user", "restart", KIOSK_UNIT])
     run(["systemctl", "--user", "try-restart", LOCK_UNIT_NAME], check=False)
-    say(f"Updated {TARGET} from {HERE} and restarted the kiosk. The root part (boot side, "
-        "touch rule) is as it was; if root-setup.sh or the touch rule changed, run "
+    say(f"Updated {TARGET} from {HERE} and restarted the kiosk. The root part (boot "
+        "service, udev rules) is as it was; if root-setup.sh or the rules changed, run "
         "install again.")
+    if installed_method() == "edid" and SERVICE_HW.exists() \
+            and SERVICE_HW.read_bytes() != (TARGET / "edge_hw.py").read_bytes():
+        say(f"The boot service's copy of edge_hw.py ({SERVICE_HW}) is older: run install "
+            "again to update it.")
     return 0
 
 

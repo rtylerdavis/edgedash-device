@@ -60,7 +60,7 @@ class CodeWindow(QRasterWindow):
         p.drawText(0, int(h * 0.70), w, int(h * 0.28),
                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
                    "If this is your Xeneon Edge, type this code in the installer's terminal.\n"
-                   "This screen becomes the dashboard device after a reboot. Escape cancels.")
+                   "This screen then becomes the dashboard device. Escape cancels.")
         p.end()
 
     def keyPressEvent(self, event):

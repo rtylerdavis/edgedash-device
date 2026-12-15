@@ -1,9 +1,12 @@
 """The installer's decisions, without touching the system."""
 
+import contextlib
+import io
 import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -99,21 +102,31 @@ class Units(unittest.TestCase):
                 self.assertNotIn("–", text, path.name)
 
 
-class BootSide(unittest.TestCase):
-    def which(self, *present):
-        return lambda name: f"/usr/bin/{name}" if name in present else None
+class OldSetup(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
 
-    def test_fedora(self):
-        self.assertEqual(setup.boot_side(self.which("grubby", "dracut", "lsinitrd")), "fedora")
+    def tearDown(self):
+        self.tmp.cleanup()
 
-    def test_limine_with_mkinitcpio(self):
-        # Omarchy (testing/REPORT-omarchy.md section 3).
+    def test_files_and_the_argument_where_it_was_written(self):
+        name = setup.edge_hw.FIRMWARE_NAME
+        dracut = self.root / "90-xeneon-edge-edid.conf"
+        dracut.write_text("install_items+=...\n")
+        grub = self.root / "grub"
+        grub.write_text(f'GRUB_CMDLINE_LINUX="rhgb quiet drm.edid_firmware=DP-3:edid/{name}"\n')
+        cmdline = self.root / "cmdline"
+        cmdline.write_text(f"root=UUID=x drm.edid_firmware=DP-3:edid/{name}\n")
         self.assertEqual(
-            setup.boot_side(self.which("limine-update", "mkinitcpio", "lsinitcpio")), "limine")
+            setup.old_setup([dracut, self.root / "missing.conf"],
+                            [grub, cmdline, self.root / "unreadable"]),
+            [str(dracut), f"drm.edid_firmware=DP-3:edid/{name}"])
 
-    def test_half_a_setup_is_none(self):
-        self.assertIsNone(setup.boot_side(self.which("grubby", "mkinitcpio")))
-        self.assertIsNone(setup.boot_side(self.which()))
+    def test_someone_elses_argument_is_not_ours(self):
+        grub = self.root / "grub"
+        grub.write_text('GRUB_CMDLINE_LINUX="drm.edid_firmware=HDMI-A-1:edid/tv.bin"\n')
+        self.assertEqual(setup.old_setup([], [grub]), [])
 
 
 class Packages(unittest.TestCase):
@@ -121,10 +134,25 @@ class Packages(unittest.TestCase):
         return lambda name: f"/usr/bin/{name}" if name in present else None
 
     def test_package_manager(self):
-        self.assertEqual(setup.package_manager(self.which("dnf", "rpm")), "dnf")
-        self.assertEqual(setup.package_manager(self.which("apt-get")), "apt")
-        self.assertEqual(setup.package_manager(self.which("pacman")), "pacman")
-        self.assertIsNone(setup.package_manager(self.which("zypper")))
+        self.assertEqual(setup.package_manager(self.which("dnf", "rpm"), ostree=False), "dnf")
+        self.assertEqual(setup.package_manager(self.which("apt-get"), ostree=False), "apt")
+        self.assertEqual(setup.package_manager(self.which("pacman"), ostree=False), "pacman")
+        self.assertIsNone(setup.package_manager(self.which("zypper"), ostree=False))
+
+    def test_image_based_systems_layer_with_rpm_ostree(self):
+        # Bazzite has a dnf that refuses to install (testing/REPORT-bazzite.md, 3.7).
+        self.assertEqual(setup.package_manager(self.which("dnf", "rpm-ostree"), ostree=True),
+                         "rpm-ostree")
+        self.assertEqual(setup.packages_for(["cage", "gdbus"], "rpm-ostree"),
+                         (["cage", "glib2"], []))
+        self.assertEqual(setup.install_command("rpm-ostree", ["cage"]),
+                         ["sudo", "rpm-ostree", "install", "cage"])
+
+    def test_rpm_ostree_is_not_run_here(self):
+        # Layered packages only arrive with the next boot.
+        with self.assertRaisesRegex(setup.SetupError, "(?s)rpm-ostree install cage.*reboot"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            setup.offer_packages(["cage"], "rpm-ostree", dry_run=False)
 
     def test_what_each_provides(self):
         self.assertEqual(setup.packages_for(["cage", "gcc"], "apt"),
@@ -133,9 +161,9 @@ class Packages(unittest.TestCase):
                          (["gcc", "python-gobject"], []))
         self.assertEqual(setup.packages_for(["gi"], "dnf"), (["python3-gobject"], []))
 
-    def test_desktop_and_boot_tools_are_not_installed_here(self):
-        self.assertEqual(setup.packages_for(["cage", "grubby", "gnome-shell"], "dnf"),
-                         (["cage"], ["grubby", "gnome-shell"]))
+    def test_desktop_tools_are_not_installed_here(self):
+        self.assertEqual(setup.packages_for(["cage", "kwriteconfig6", "gnome-shell"], "dnf"),
+                         (["cage"], ["kwriteconfig6", "gnome-shell"]))
         # No known package manager: everything is left to the user.
         self.assertEqual(setup.packages_for(["cage"], None), ([], ["cage"]))
 

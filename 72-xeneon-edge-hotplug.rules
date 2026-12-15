@@ -1,0 +1,8 @@
+# Xeneon Edge device setup: our own change events for the GPU, as a hotplug.
+# Install and uninstall switch the Edge in and out of the desktop without a
+# replug: edge_hw.py has the kernel read the Edge's EDID again, then writes a
+# change event for its GPU tagged XENEONEDGE=1 (SYNTH_ARG_XENEONEDGE here).
+# KWin reads the connectors again on any change event; wlroots and Aquamarine
+# only on one that says HOTPLUG=1, which the kernel's own carry and a written
+# one cannot. Only the tagged events are touched.
+ACTION=="change", SUBSYSTEM=="drm", ENV{SYNTH_ARG_XENEONEDGE}=="1", ENV{HOTPLUG}="1"

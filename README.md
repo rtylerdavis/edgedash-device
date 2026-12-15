@@ -27,34 +27,42 @@ anything not in the table.
 | CachyOS | Hyprland 0.57 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-hyprland](testing/REPORT-cachyos-hyprland.md) |
 | CachyOS | KDE Plasma 6.8 | Intel (i915) | EDID override, Limine and mkinitcpio | works | [cachyos-kde](testing/REPORT-cachyos-kde.md) |
 | Fedora 45 Workstation | GNOME 51 | Intel (i915) | GNOME's for-lease setting | works | [fedora-gnome](testing/REPORT-fedora-gnome.md) |
-| Bazzite 45 (rpm-ostree) | KDE Plasma 6.8 | AMD (amdgpu) | EDID override, rpm-ostree kargs and initramfs-etc | works by hand; the installer stops there | [bazzite](testing/REPORT-bazzite.md) |
+| Bazzite 45 (rpm-ostree) | KDE Plasma 6.8 | AMD (amdgpu) | EDID override, through rpm-ostree kargs, then through the boot service | both work by hand | [bazzite](testing/REPORT-bazzite.md), [bazzite-probe](testing/REPORT-bazzite-probe.md) |
 
-Next to try: CachyOS with GNOME, the installer on Bazzite, and an NVIDIA
-card driving the Edge. Earlier rounds, done by hand before the installer
-covered them, are in [testing/](testing/).
+The rounds above put the override on the kernel command line, as the
+installer did until now. It now puts it in place with a boot service
+instead (see How it works), which so far has been tried by hand on Bazzite.
+
+Next to try: the installer with the boot service (on Bazzite, an Intel
+laptop and Hyprland, and once with Secure Boot on), CachyOS with GNOME, and
+an NVIDIA card driving the Edge. Earlier rounds, done by hand before the
+installer covered them, are in [testing/](testing/).
 
 The installer handles:
-- **KDE Plasma and Hyprland** with the EDID override, set up through Fedora's
-  grubby and dracut, or through Limine and mkinitcpio (Omarchy, CachyOS);
-- **GNOME 48 or later on any distribution**, with GNOME's for-lease setting
-  and no boot changes.
+- **KDE Plasma and Hyprland on any distribution with systemd**, with the
+  EDID override, which a boot service puts in place before any login.
+  Nothing goes on the kernel command line or into the initramfs, so the
+  boot loader does not matter, and image-based systems such as Bazzite work
+  the same way;
+- **GNOME 48 or later on any distribution**, with GNOME's for-lease setting.
 
-Other pairs of desktop and boot setup get a warning. It stops on other
-desktops unless you pass `--unsupported`, for the EDID override without one
-of the two boot setups, and when an NVIDIA GPU drives the Edge, since
-leasing from NVIDIA's driver has not been tried. Bazzite and other
-rpm-ostree systems have neither boot setup, so it stops there too; the
-commands that work there by hand are in the
-[Bazzite report](testing/REPORT-bazzite.md).
+It stops on other desktops unless you pass `--unsupported`, on a kernel
+built without EDID override support, and when an NVIDIA GPU drives the
+Edge, since leasing from NVIDIA's driver has not been tried.
 
 ## How it works
 
-1. **EDID override at boot.** The kernel loads a copy of the Edge's own EDID
-   with one extra DisplayID block that says "head-mounted VR". The kernel
-   then marks that connector non-desktop (`drm.edid_firmware` on the kernel
-   command line). The file goes into the initramfs too, where the GPU driver
-   loads: through dracut on Fedora, through mkinitcpio with Limine (Omarchy,
-   CachyOS).
+1. **EDID override.** The kernel loads a copy of the Edge's own EDID with
+   one extra DisplayID block that says "head-mounted VR", and then marks
+   that connector non-desktop. A small root service,
+   `xeneon-edge-device.service`, sets this up at every boot before any
+   login. It builds the override from the EDID on the Edge's connector,
+   points the kernel at it (`firmware_class.path` and `drm.edid_firmware`,
+   set at run time), and has the GPU driver read the Edge's EDID again, by
+   forcing the connector on and handing it back to the driver's own
+   detection. The desktop starts after that and finds the Edge non-desktop.
+   Install and uninstall do the same with the desktop running, and tell
+   the desktop to look again, so the Edge switches over at once.
    On GNOME there is no override: GNOME's own for-lease setting takes the
    Edge out of the layout instead, saved in `~/.config/monitors.xml`, with no
    root and no boot changes.
@@ -87,15 +95,16 @@ commands that work there by hand are in the
 
 ## Requirements
 
-- KDE Plasma or Hyprland on a system with Fedora's grubby and dracut or
-  with Limine and mkinitcpio, or GNOME 48 or later on any distribution, in a
-  Wayland session
+- KDE Plasma or Hyprland on a system with systemd and a kernel built with
+  `CONFIG_DRM_LOAD_EDID_FIRMWARE` (Fedora's, Arch's and Bazzite's are), or
+  GNOME 48 or later on any distribution, in a Wayland session
 - Edge Dash installed, with its kiosk (`edge-kiosk.service`) running on the
   Edge as an ordinary monitor
 - cage and a C compiler, and on GNOME PyGObject. The installer offers to
   install whichever are missing with dnf, apt or pacman, showing the command
-  and asking first. Everything else it uses comes with the system: grubby
-  and dracut with Fedora, limine-update and mkinitcpio with Omarchy and CachyOS,
+  and asking first. On image-based systems such as Bazzite it shows the
+  `rpm-ostree install` command instead, which takes a reboot before you run
+  it again. Everything else it uses comes with the system, such as
   kwriteconfig6 with KDE
 - The Edge connected for picture (DisplayPort or USB-C) and for touch (the
   same USB-C cable, or its USB cable). A USB-C cable has to carry video: the
@@ -122,16 +131,20 @@ The installer:
 3. copies its files to `~/.local/share/edge-device` and builds the shim there;
 4. writes the systemd units (and switches KDE's use of the touchscreen back
    on, if an older version of this switched it off);
-5. runs `root-setup.sh` with sudo for the system part, which builds the
-   override from the EDID on that connector itself and refuses anything that
-   is not a Xeneon Edge. With Limine (Omarchy, CachyOS) it writes a Limine
-   drop-in and a mkinitcpio drop-in, and `limine-update` then rebuilds every
-   kernel's boot image with both.
+5. runs `root-setup.sh` with sudo for the system part. It builds the
+   override from the EDID on that connector, refusing anything that is not
+   a Xeneon Edge, installs the boot service, and switches the Edge over: it
+   goes dark for a moment as the desktop lets go of it, and the dashboard
+   comes up on it as a device. If an older version put the override on the
+   kernel command line, that goes, and the boot images are rebuilt without
+   it.
 
-Then reboot. The Edge comes up as a device with the dashboard on it.
+No reboot is needed. From then on, the Edge shows the boot splash for a
+moment at boot, then stays dark until you log in, when the dashboard comes
+up on it.
 
-On GNOME, step 5 is different and there is no reboot. `root-setup.sh` only
-installs the touch rule, and then GNOME is asked to set the Edge for lease.
+On GNOME, step 5 is different. `root-setup.sh` only installs the touch
+rule, and then GNOME is asked to set the Edge for lease.
 **GNOME asks whether to keep the display settings: choose Keep Changes**,
 or it puts them back by itself after a few seconds. The dashboard then moves
 onto the Edge as a device.
@@ -144,58 +157,54 @@ onto the Edge as a device.
 | `~/.config/systemd/user/edge-kiosk.service.d/10-edge-device.conf` | runs Edge Dash's kiosk through the launcher; its own command is kept |
 | `~/.config/systemd/user/edge-lock-watch.service` | the lock watcher |
 | `~/.config/kcminputrc` | only if an older version switched the Edge's touchscreen off for KDE: switched back on |
-| `/usr/lib/firmware/edid/xeneon-edge-nondesktop.bin` | the EDID the kernel loads |
-| `/etc/dracut.conf.d/90-xeneon-edge-edid.conf` | puts that file in the initramfs, where the GPU driver loads |
+| `/etc/firmware/edid/xeneon-edge-nondesktop.bin` | the EDID the kernel loads |
+| `/etc/systemd/system/xeneon-edge-device.service` | the boot service, enabled |
+| `/usr/local/lib/xeneon-edge/edge_hw.py` | the service's code: a copy root owns |
+| `/var/lib/xeneon-edge/connector` | the connector the Edge was last seen on |
 | `/etc/udev/rules.d/71-xeneon-edge-touch.rules` | touchscreen access for your user |
-| kernel command line | `drm.edid_firmware=<connector>:edid/xeneon-edge-nondesktop.bin`, through grubby, `/etc/kernel/cmdline` and `/etc/default/grub` |
+| `/etc/udev/rules.d/72-xeneon-edge-hotplug.rules` | marks the display change events install and uninstall send as a hotplug, which Hyprland needs before it looks again |
+| kernel parameters, at run time | `firmware_class.path=/etc/firmware` and `drm.edid_firmware=<connector>:edid/xeneon-edge-nondesktop.bin`, set by the service; nothing on the kernel command line |
 
-With Limine (Omarchy, CachyOS), the dracut file and the kernel command line
-rows are replaced by `/etc/limine-entry-tool.d/90-xeneon-edge.conf` (the
-argument) and `/etc/mkinitcpio.conf.d/90-xeneon-edge-edid.conf` (the file in
-the initramfs), and `limine-update` rebuilds the boot images. Your own kernel
-arguments belong in `/etc/default/limine` the same way: one typed into
-`/boot/limine.conf` by hand is lost the next time that file is written
-again, which package updates do.
+Older versions put the override on the kernel command line and the file in
+the initramfs, through grubby and dracut or through Limine and mkinitcpio.
+Installing this version over one of them removes all of that and rebuilds
+the boot images without it; `status` lists anything left.
 
-
-On GNOME, the last four rows are replaced by one: `~/.config/monitors.xml`,
-GNOME's own display settings, with the Edge set for lease. Nothing outside
-your home folder changes but the touch rule.
+On GNOME, the touch rule is the only one of those rows, and
+`~/.config/monitors.xml`, GNOME's own display settings, keeps the Edge set
+for lease. Nothing else outside your home folder changes.
 
 Edge Dash's own installation is not touched, and the drop-in survives
 reinstalling it.
 
-## If a monitor goes dark
+## If something goes wrong
 
-The override belongs to a **connector name** (such as `DP-3`), not to the
-Edge. Connector names are numbered across all GPUs in the order they start,
-so adding or swapping a graphics card can move them, and the override can
-then land on a different monitor. That monitor gets the Edge's EDID and stays
-out of the desktop.
+At every boot the service checks the EDID on the connector and gives the
+override to a Xeneon Edge only; any other display is left alone. If the
+service fails, the Edge stays an ordinary
+monitor and the dashboard runs on it as a window, the old way. Its log says
+why:
 
-To get it back for one boot:
+```bash
+journalctl -b -u xeneon-edge-device
+```
 
-1. While the computer starts, hold Shift or press Esc to show the boot menu
-   (Fedora hides it).
-2. With the entry highlighted, press `e`.
-3. On the line starting with `linux`, delete `drm.edid_firmware=...` up to
-   the next space.
-4. Press Ctrl+X to boot.
+To turn it off, run `./edge_setup.py uninstall`, or
+`sudo systemctl disable xeneon-edge-device` and reboot. For one boot
+without it, press `e` on the entry in the boot menu and add
+`systemd.mask=xeneon-edge-device.service` to the kernel command line.
 
-With Limine (Omarchy, CachyOS), its menu shows at boot. Pick a snapshot from
-before the install, which boots without the override, or highlight the entry,
-press `e`, delete `drm.edid_firmware=...` and press F10 to boot.
-
-
-Then run `./edge_setup.py install` again to move the override to the Edge's
-current connector, or `./edge_setup.py uninstall` to remove it.
+Within one boot the override stays with the port the Edge was on: another
+display plugged into that port before the next boot gets it too, and stays
+out of the desktop. Plug the Edge back in, or reboot.
 
 ## Moving the Edge to another port
 
-Plug it into the new port and run `./edge_setup.py install` again. On the new
-port the Edge is an ordinary monitor again, so the code is shown there; the
-old kernel argument is replaced. On GNOME the for-lease setting belongs to
-the port too, so the same applies.
+Plug it into the new port. At the next boot the service finds it there and
+moves the override with it, and the launcher leases it there. To switch over
+at once instead, run `./edge_setup.py install` again: on the new port the
+Edge is an ordinary monitor until then, so the code is shown there. On GNOME
+the for-lease setting belongs to the port, so run install again there.
 
 GNOME keeps the setting for each set of monitors, and moving on leaves the
 old port's in place: back in the old port, the Edge is still set for lease
@@ -210,9 +219,9 @@ Settings > Displays.
 ./edge_setup.py uninstall     # from the clone, or from ~/.local/share/edge-device
 ```
 
-Then reboot. The Edge is an ordinary monitor again. On GNOME there is no
-reboot: GNOME asks again whether to keep the display settings, with the Edge
-back in the layout at 100%.
+The Edge goes back into the desktop at once, as an ordinary monitor, and the
+dashboard runs on it as a window again. On GNOME, GNOME asks again whether
+to keep the display settings, with the Edge back in the layout at 100%.
 
 ## Updating
 
@@ -223,14 +232,16 @@ is still the old one. Copy the new one over it and restart the kiosk with:
 ./edge_setup.py update
 ```
 
-It leaves the root part alone (the boot side and the touch rule), so it
-needs no sudo and no reboot. If `root-setup.sh` or the touch rule changed,
-run `install` again.
+It leaves the root part alone (the boot service and its copy of
+`edge_hw.py`, and the udev rules), so it needs no sudo. If the service's
+copy is older, it says so: then, or if `root-setup.sh` or the rules
+changed, run `install` again.
 
 ## Checking on it
 
 ```bash
 ./edge_setup.py status
+journalctl -b -u xeneon-edge-device
 journalctl --user -u edge-kiosk -u edge-lock-watch -b
 python3 -I ~/.local/share/edge-device/edge_device.py check   # with the kiosk stopped
 ```
@@ -276,13 +287,19 @@ back when they end.
 
 ## Caveats
 
-- If the Edge ever turns up as an ordinary monitor (override missing, an
-  older kernel picked at boot, or on GNOME the for-lease setting off), the
-  kiosk runs the old way, as a window, and goes back onto the lease by
+- If the Edge ever turns up as an ordinary monitor (the boot service off
+  or failed, or on GNOME the for-lease setting off), the kiosk runs the old
+  way, as a window, and goes back onto the lease by
   itself once the Edge is a device again (after a replug, or the next boot).
   Touch on the Edge as an ordinary monitor follows the desktop's own
   touchscreen setting, which may point it at another screen.
 - The desktop no longer controls the Edge's brightness.
+- At boot the GPU driver sees the Edge as a monitor before the service
+  runs, so it shows the boot splash for a moment (about 2 s on Bazzite).
+- On Fedora and Bazzite, SELinux lets the kernel read the override from
+  `/etc/firmware` today, at boot and at every replug. A stricter policy
+  could stop that ([Bazzite report](testing/REPORT-bazzite.md), 3.4), and
+  the Edge would then stay a monitor.
 - On KDE, turning the screens off without locking (idle power-off) leaves
   the Edge on. GNOME says when it blanks its screens, and the Edge goes dark
   with them.
@@ -331,10 +348,9 @@ back when they end.
   install, or in the fallback) a Hyprland reload with the focus on the Edge
   moves those workspaces, and their windows, onto it. Set `MONITOR1` to
   your main screen in `~/.config/hypr/config/variables.lua`.
-- With Limine (Omarchy, CachyOS), a snapshot from before the install boots
-  without the override, and the kiosk then runs the old way. A snapper
-  rollback can leave `/etc` and the boot images out of step: run
-  `./edge_setup.py install` again after one.
+- A system snapshot from before the install (Limine's snapper entries on
+  Omarchy and CachyOS, an older Bazzite deployment) boots without the
+  service, and the kiosk then runs the old way.
 - One Edge per computer.
 - The shim depends on how cage opens its device. A new cage or wlroots
   version could need a change to it.

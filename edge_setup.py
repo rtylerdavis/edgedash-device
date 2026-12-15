@@ -584,7 +584,7 @@ def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
 def sudo_first():
     """sudo's password now, before anything changes, so a cancelled prompt
     leaves everything as it was (and the Edge not dark half way)."""
-    say("sudo asks for your password first, before anything changes.")
+    say("sudo asks for your password first, before anything changes or shows.")
     if run(["sudo", "-v"], check=False).returncode != 0:
         raise SetupError("sudo did not go through. Nothing was changed.")
 
@@ -637,6 +637,11 @@ def install(dry_run, unsupported):
         raise SetupError(f"Could not read the kiosk's command from {kiosk_unit_file()}.")
     touch = edge_hw.touch_devices()
 
+    if not dry_run:
+        # Before the code window too: on Hyprland it takes the keyboard and
+        # the pointer, so a password prompt after it would mean fetching
+        # the pointer back from the Edge first (Omarchy, boot-service round).
+        sudo_first()
     if already:
         say(f"The Edge on {connector} is already set up as a device; this updates the files.")
     elif kept_out:
@@ -678,7 +683,6 @@ def install(dry_run, unsupported):
             say(f"  - {step}")
         return 0
 
-    sudo_first()
     copy_files()
 
     DROPIN.parent.mkdir(parents=True, exist_ok=True)

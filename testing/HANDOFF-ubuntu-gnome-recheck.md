@@ -28,7 +28,7 @@ Read README.md and REPORT-gnome-install.md first.
 
 - **Who runs what:** the user runs `install` and `uninstall` in their own
   terminal, as they ask for a code, a password and GNOME's Keep Changes.
-  Have them run under `script -q ~/edge-test/<name>.log`, so you can read
+  Have them run under `script -qf ~/edge-test/<name>.log`, so you can read
   what happened. You run everything else. For other sudo lines, show the
   user the exact command; they run it, then you check.
 - **No EDID bytes or serial numbers** anywhere: messages, notes, the report.

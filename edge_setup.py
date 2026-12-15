@@ -360,8 +360,8 @@ def confirm(connector, python):
 
         say(f"A code is now showing full screen on {connector}.")
         say("Look at your Xeneon Edge and type the code you see there, then Enter.")
-        say("If the code window took the keyboard (Hyprland gives it the focus), type it "
-            "there instead; either works.")
+        say("If the code window took the keyboard, as it does on some desktops, type it there "
+            "instead; either works.")
         say("If the code is on another screen, or on none, just press Enter to cancel.")
         stdin = Lines(sys.stdin.fileno())
         attempts = 0
@@ -641,6 +641,7 @@ def install(dry_run, unsupported):
         # Before the code window too: on Hyprland it takes the keyboard and
         # the pointer, so a password prompt after it would mean fetching
         # the pointer back from the Edge first (Omarchy, boot-service round).
+        # GNOME gives it the keyboard as well.
         sudo_first()
     if already:
         say(f"The Edge on {connector} is already set up as a device; this updates the files.")

@@ -20,6 +20,7 @@ Edge serial numbers and machine ids are left out of all of them.
 | [REPORT-bazzite-probe.md](REPORT-bazzite-probe.md) | The same Bazzite laptop: a boot service in place of the kernel arguments and the initramfs, and switching live with no replug | (sent as messages) |
 | [REPORT-bazzite-2.md](REPORT-bazzite-2.md) | The same Bazzite laptop: the installer with the boot service, live install and uninstall, boots with and without the Edge, and a move between ports | [HANDOFF-bazzite-2.md](HANDOFF-bazzite-2.md) |
 | [REPORT-omarchy-boot-service.md](REPORT-omarchy-boot-service.md) | The Omarchy laptop: the boot service on Hyprland and Intel xe, installed over the older Limine setup, and live install and uninstall under Hyprland | [HANDOFF-omarchy-boot-service.md](HANDOFF-omarchy-boot-service.md) |
+| [REPORT-cachyos-boot-service.md](REPORT-cachyos-boot-service.md) | The CachyOS laptop: the boot service with KDE on Intel i915, installed over the older Limine setup (no unified kernel images), and sudo's password before the code window | [HANDOFF-cachyos-boot-service.md](HANDOFF-cachyos-boot-service.md) |
 
 The developer's own setup (Fedora 45, KDE Plasma 6, AMD) has run device mode
 daily since the first version; it has no report of its own.

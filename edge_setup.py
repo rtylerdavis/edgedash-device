@@ -57,7 +57,7 @@ DESKTOPS = {"kde": "KDE Plasma", "hyprland": "Hyprland", "gnome": "GNOME"}
 #: Where the boot service has been tried, as desktop and GPU driver. Before
 #: it, the override went on the kernel command line, which KDE and Hyprland
 #: ran with on amdgpu, i915 and xe (testing/).
-SERVICE_TRIED = {("kde", "amdgpu"), ("hyprland", "xe")}
+SERVICE_TRIED = {("kde", "amdgpu"), ("kde", "i915"), ("hyprland", "xe")}
 #: The service's copy of edge_hw.py (root-setup.sh's LIB).
 SERVICE_HW = pathlib.Path("/usr/local/lib/xeneon-edge/edge_hw.py")
 #: What older versions set up for the kernel command line, which install

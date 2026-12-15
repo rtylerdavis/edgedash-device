@@ -300,6 +300,10 @@ back when they end.
   `/etc/firmware` today, at boot and at every replug. A stricter policy
   could stop that ([Bazzite report](testing/REPORT-bazzite.md), 3.4), and
   the Edge would then stay a monitor.
+- On KDE, a suspend takes about 5 s longer in device mode: KWin holds the
+  suspend back to turn its screens off and, with the Edge out of the
+  desktop, waits until logind's 5 s limit runs out. The Edge goes dark at
+  once all the same. Seen on Bazzite and Fedora with KWin 6.8.
 - On KDE, turning the screens off without locking (idle power-off) leaves
   the Edge on. GNOME says when it blanks its screens, and the Edge goes dark
   with them.

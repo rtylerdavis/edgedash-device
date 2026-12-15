@@ -545,17 +545,13 @@ def run_ordinary(cmd):
             return None
 
 
-def run_on_lease(client, conn, cmd):
-    lease, fd = client.lease(conn)
-    path = card_path(fd)
-    # Not the connector's description: Hyprland puts the monitor's serial
-    # number in it, and this log is what people paste into issues.
-    log(f"leased {CONNECTOR} through {path}")
-
+def lease_env(fd, path, shim=None):
+    """The environment cage runs in on a lease, and the arguments for env(1)
+    that keep what is cage's alone from the app inside it."""
     hidden = {
         "EDGE_LEASE_FD": str(fd),
         "EDGE_LEASE_PATH": path,
-        "LD_PRELOAD": SHIM,
+        "LD_PRELOAD": shim or SHIM,
         # The shim lets cage open this touchscreen and no other input device.
         "EDGE_TOUCH_IDS": ":".join(edge_hw.TOUCH_IDS),
         "LIBSEAT_BACKEND": "noop",          # open devices directly; no seat to take over
@@ -571,7 +567,17 @@ def run_on_lease(client, conn, cmd):
            if k not in ("WAYLAND_DISPLAY", "DISPLAY", "QT_WAYLAND_RECONNECT")}
     env.update(hidden)
     # The kiosk itself gets none of the above; cage sets its WAYLAND_DISPLAY.
-    unset = [arg for key in hidden for arg in ("-u", key)]
+    return env, [arg for key in hidden for arg in ("-u", key)]
+
+
+def run_on_lease(client, conn, cmd):
+    lease, fd = client.lease(conn)
+    path = card_path(fd)
+    # Not the connector's description: Hyprland puts the monitor's serial
+    # number in it, and this log is what people paste into issues.
+    log(f"leased {CONNECTOR} through {path}")
+
+    env, unset = lease_env(fd, path)
     child = subprocess.Popen(["cage", "-d", "--", "env", *unset, *cmd], env=env, pass_fds=(fd,))
     # fd stays open here so the output can be switched off once cage is gone.
 

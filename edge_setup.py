@@ -671,8 +671,8 @@ def install(dry_run, unsupported):
                      "switched it off"]
         plan += [f"with sudo: root-setup.sh install {connector}: the EDID override in "
                  f"{edge_hw.OVERRIDE}, the boot service that puts it in place before any login "
-                 "(xeneon-edge-device.service), and the touch and hotplug udev rules; the Edge "
-                 "then switches over at once"]
+                 "(xeneon-edge-device.service), and the touch and hotplug udev rules"
+                 + ("" if already else "; the Edge then switches over at once")]
         if old:
             plan += ["with sudo: remove what an older version set up for the kernel command line "
                      f"({', '.join(old)}), and rebuild the boot images without it"]

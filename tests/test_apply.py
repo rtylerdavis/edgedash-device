@@ -169,17 +169,44 @@ class Apply(Base):
         self.assertEqual(pathlib.Path(self.kernel.state).read_text(), "DP-2\n")
         self.assertTrue(hw.is_nondesktop(self.kernel.edid("DP-2")))
 
-    def test_not_plugged_in_it_waits_on_the_last_port(self):
+    def unplugged_at_a_new_boot(self):
         self.kernel.plug("card1", "DP-1", fake_edid())
         self.apply()
-        # A new boot: the parameters start empty.
         pathlib.Path(self.kernel.edid_param).write_text("\n")
         pathlib.Path(self.kernel.path_param).write_text("\n")
         self.kernel.plug("card1", "DP-1", status="disconnected")
         self.kernel.log.clear()
+        self.messages.clear()
+
+    def test_not_plugged_in_it_waits_on_the_last_port(self):
+        self.unplugged_at_a_new_boot()
         self.assertEqual(self.apply(), 0)
         self.assertEqual(self.kernel.param(), f"DP-1:{OURS}")
-        self.assertEqual(self.kernel.log, [])
+        self.assertEqual(self.status_writes(), [])
+
+    def comes_up_during_the_wait(self, name):
+        """The Edge, with its own EDID, read just before the parameters."""
+        def sleep(seconds):
+            self.kernel.log.append(("sleep", seconds))
+            if seconds == hw.RECHECK_SECONDS:
+                self.kernel.plug("card1", name, fake_edid())
+        self.kernel.sleep = sleep
+
+    def test_an_edge_that_comes_up_meanwhile_is_not_missed(self):
+        self.unplugged_at_a_new_boot()
+        self.comes_up_during_the_wait("DP-1")
+        self.assertEqual(self.apply(), 0)
+        self.assertTrue(hw.is_nondesktop(self.kernel.edid("DP-1")))
+        self.assertEqual(self.status_writes(),
+                         [("status", "DP-1", "on"), ("status", "DP-1", "detect")])
+        self.assertEqual(self.messages, ["the Edge on DP-1 is non-desktop now"])
+
+    def test_nor_on_another_port(self):
+        self.unplugged_at_a_new_boot()
+        self.comes_up_during_the_wait("DP-2")
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(self.kernel.param(), f"DP-2:{OURS}")
+        self.assertTrue(hw.is_nondesktop(self.kernel.edid("DP-2")))
 
     def test_another_display_on_the_last_port_gets_nothing(self):
         self.kernel.plug("card1", "DP-1", fake_edid())

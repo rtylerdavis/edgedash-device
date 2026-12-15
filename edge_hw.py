@@ -43,6 +43,9 @@ STATE = "/var/lib/xeneon-edge/connector"
 UEVENT_TAG = "XENEONEDGE"
 #: How long a compositor gets to drop the Edge before it comes back.
 DROP_SECONDS = 3.0
+#: How long after setting the parameters to look again for an Edge that was
+#: not there: long enough for an EDID read begun before them to finish.
+RECHECK_SECONDS = 0.5
 #: How long the boot service waits for the GPU driver's connectors, in tenths.
 WAIT_TENTHS = 100
 
@@ -395,6 +398,13 @@ def apply(kernel, live=False, connector=None, log=_log):
     kernel.set(kernel.path_param, FIRMWARE_DIR)
     kernel.set(kernel.edid_param, edid_param_value(kernel.read(kernel.edid_param), name))
     if edge is None:
+        # One that comes up after this point gets the override by itself. One
+        # whose EDID was being read just before has its own, so look again: on
+        # the developer's desktop the Edge drops off for 8 s in every boot, as
+        # the GPU driver starts, and the service runs in between.
+        kernel.sleep(RECHECK_SECONDS)
+        if any(c["connected"] and c["edge"] for c in connectors(kernel.drm)):
+            return apply(kernel, live, connector, log)
         log(f"the Edge is not plugged in; its override is set for {name}, for when it is")
         return 0
     if edge["nondesktop"]:

@@ -10,6 +10,11 @@ moves the desktop pointer. As a device, the desktop leaves it alone, the way
 it leaves a VR headset alone. Only the dashboard runs on it, and touches go
 straight to the dashboard.
 
+![A locked PC, with the Xeneon Edge below the main monitor showing a lock screen of its own: the time, and the weather with its forecast](docs/images/lock-screen.jpg)
+
+*The PC is locked, and the Edge shows a lock screen of its own. That lock
+screen is a branch of Edge Dash, not in its releases yet.*
+
 This is a companion to Edge Dash, not part of it, and not affiliated with
 Corsair. Xeneon is a trademark of Corsair.
 
@@ -30,9 +35,9 @@ Corsair. Xeneon is a trademark of Corsair.
 - **The desktop behaves as if it were not there:** the screen layout and the
   display settings show only your real monitors.
 
-What it costs: the desktop can no longer take screenshots of the Edge (there
-is a [command](#screenshots) for that), and on KDE a suspend takes about 5 s
-longer.
+What it costs: the desktop can no longer take screenshots of the Edge. A
+[command](#screenshots) does it instead, and as an Edge Dash quick action
+it is one tap. On KDE a suspend takes about 5 s longer.
 
 ## Support
 

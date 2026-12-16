@@ -185,6 +185,18 @@ own graphics, with the main monitor on a graphics card), it stays lit but
 empty at the login screen, until you log in. Where it shares the GPU with
 another screen it goes dark there.
 
+**On Fedora 45 it shows a text login prompt after you log out.** Fedora's new
+text console, kmscon, draws on every screen and doesn't skip the ones that
+are marked as not part of the desktop. The login screen then covers your
+main monitor, but not the Edge. It is harmless and goes away when you log
+in. To keep that console on the main graphics card only:
+
+```bash
+echo 'gpus=primary' | sudo tee -a /etc/kmscon/kmscon.conf
+```
+
+To undo it, take that line out again.
+
 ## About the reports
 
 The rounds up to 2026-12-12 used an older version of this installer, which

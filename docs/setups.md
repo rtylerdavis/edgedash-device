@@ -195,7 +195,9 @@ in. To keep that console on the main graphics card only:
 echo 'gpus=primary' | sudo tee -a /etc/kmscon/kmscon.conf
 ```
 
-To undo it, take that line out again.
+This is [fixed](https://github.com/kmscon/kmscon/pull/671) in kmscon 11.
+Once `rpm -q kmscon` shows that version or a later one, you can take the line
+out again.
 
 ## About the reports
 

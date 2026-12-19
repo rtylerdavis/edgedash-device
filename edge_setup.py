@@ -3,8 +3,13 @@
 
     ./edge_setup.py install [--dry-run] [--unsupported]
     ./edge_setup.py uninstall
+    ./edge_setup.py check [--json]
     ./edge_setup.py status
     ./edge_setup.py update
+
+check says whether device mode can work on this computer, and why not if it
+cannot. It only reads, needs no password and opens no window, so another
+program can call it; --json is for that (README.md, "For other programs").
 
 update copies a newer checkout's launcher over the installed one and
 restarts it, with no root part: after a git pull, for example.
@@ -24,6 +29,7 @@ it, with no root part but the touch rule (edge_mutter.py).
 Standard library only, and on GNOME PyGObject. See README.md.
 """
 
+import json
 import os
 import pathlib
 import secrets
@@ -39,6 +45,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import edge_hw  # noqa: E402
 import edge_mutter  # noqa: E402
+from edge_reasons import Reason  # noqa: E402
 
 DATA = pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local" / "share")
 CONFIG = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config")
@@ -50,8 +57,8 @@ LOCK_UNIT = UNIT_DIR / LOCK_UNIT_NAME
 KIOSK_UNIT = "edge-kiosk.service"
 
 #: What install copies into TARGET; lease_shim.so is built there.
-FILES = ("edge_device.py", "edge_hw.py", "edge_mutter.py", "edge_setup.py", "identify.py",
-         "lease_shim.c", "root-setup.sh", "71-xeneon-edge-touch.rules",
+FILES = ("edge_device.py", "edge_hw.py", "edge_mutter.py", "edge_reasons.py",
+         "edge_setup.py", "identify.py", "lease_shim.c", "root-setup.sh", "71-xeneon-edge-touch.rules",
          "72-xeneon-edge-hotplug.rules", "README.md")
 DESKTOPS = {"kde": "KDE Plasma", "hyprland": "Hyprland", "gnome": "GNOME"}
 #: Where the boot service has been tried, as desktop and GPU driver. Before
@@ -100,7 +107,9 @@ MONITORS_XML = CONFIG / "monitors.xml"
 KEEP_SECONDS = 40
 #: GPU drivers it has been tried with; nvidia is refused, others warned about.
 DRIVERS_TRIED = {"amdgpu", "i915", "xe"}
-DRIVERS_EXPECTED = {"amdgpu", "i915", "xe"}
+#: The shape of what `check --json` prints. A new field or a new reason does
+#: not change it; a field that goes away or means something else does.
+CHECK_FORMAT = 1
 #: How long the code window may take to appear.
 IDENTIFY_START_SECONDS = 20
 CODE_ATTEMPTS = 3
@@ -257,30 +266,27 @@ def offer_packages(packages, manager, dry_run):
 
 
 def preflight(unsupported):
-    """Problems that stop the install, warnings that do not, the desktop
-    ("kde", "gnome", "hyprland", or None with --unsupported), and the
-    packages to offer."""
+    """Reasons that stop the install, ones that do not, the desktop ("kde",
+    "gnome", "hyprland", or None with --unsupported), and the packages to
+    offer."""
     errors, warnings = [], []
     if os.geteuid() == 0:
-        errors.append("Run this as yourself, not with sudo; it asks for sudo when it needs it.")
+        errors.append(Reason("root"))
     if os.environ.get("XDG_SESSION_TYPE") != "wayland":
-        errors.append("This needs a Wayland session: the Edge is leased from the compositor.")
+        errors.append(Reason("no-wayland"))
     kind = desktop()
     if kind is None:
-        (warnings if unsupported else errors).append(
-            "Only KDE Plasma, Hyprland and GNOME have been tried so far.")
+        (warnings if unsupported else errors).append(Reason("desktop-untried"))
     missing = [c for c in COMMANDS[kind] if shutil.which(c) is None]
     if kind != "gnome" and not pathlib.Path(edge_hw.EDID_PARAM).exists():
-        errors.append("This kernel cannot load an EDID override (it was built without "
-                      "CONFIG_DRM_LOAD_EDID_FIRMWARE).")
+        errors.append(Reason("kernel-no-override"))
     if kind != "gnome" and not pathlib.Path("/run/systemd/system").is_dir():
-        errors.append("The EDID override is put in place by a systemd service, and this "
-                      "system does not run systemd.")
+        errors.append(Reason("no-systemd"))
     if kind == "gnome" and "gnome-shell" not in missing:
         version = gnome_version(run(["gnome-shell", "--version"], check=False,
                                     capture_output=True).stdout)
         if version is None or version < GNOME_MIN:
-            errors.append(f"GNOME {GNOME_MIN} or later is needed for its for-lease setting.")
+            errors.append(Reason("gnome-too-old", needed=GNOME_MIN))
     if kind == "gnome" and run(["/usr/bin/python3", "-c", "import gi"], check=False,
                                capture_output=True).returncode != 0:
         missing.append("gi")
@@ -288,9 +294,9 @@ def preflight(unsupported):
     packages, others = packages_for(missing, manager)
     if others:
         names = ["PyGObject" if item == "gi" else item for item in others]
-        errors.append(f"Missing commands: {', '.join(names)}.")
+        errors.append(Reason("missing-commands", names=", ".join(names)))
     if kiosk_unit_file() is None:
-        errors.append(f"Edge Dash's {KIOSK_UNIT} was not found; install Edge Dash first.")
+        errors.append(Reason("no-edge-dash", unit=KIOSK_UNIT))
     return errors, warnings, kind, (packages, manager)
 
 
@@ -298,14 +304,27 @@ def find_edge(connectors, active):
     """The Edge's connector, and whether our override is already on it."""
     edges = [c for c in connectors if c["connected"] and c["edge"]]
     if not edges:
-        shown = ", ".join(f"{c['name']} ({c['model'] or 'no name'})"
-                          for c in connectors if c["connected"]) or "none"
-        raise SetupError("No Xeneon Edge among the connected displays "
-                         f"(connected: {shown}). Is it plugged in for picture?")
+        shown = ", ".join(c["name"] + (f" ({c['model']})" if c["model"] else "")
+                          for c in connectors if c["connected"])
+        raise SetupError(Reason("no-edge", shown=shown) if shown else Reason("no-display"))
     if len(edges) > 1:
-        raise SetupError("More than one Xeneon Edge is connected; this handles one.")
+        raise SetupError(Reason("several-edges"))
     edge = edges[0]
     return edge, bool(edge["nondesktop"] and active == edge["name"])
+
+
+def graphics(kind, driver, unsupported):
+    """Reasons about the GPU the Edge is on: ones that stop the install, and
+    ones that do not."""
+    errors, warnings = [], []
+    if driver == "nvidia" and not unsupported:
+        errors.append(Reason("nvidia"))
+    elif driver not in DRIVERS_TRIED:
+        warnings.append(Reason("driver-untried", driver=driver))
+    if not errors and kind != "gnome" and (kind, driver) not in SERVICE_TRIED:
+        warnings.append(Reason("service-untried", tried=", ".join(
+            f"{DESKTOPS[k]} ({d})" for k, d in sorted(SERVICE_TRIED))))
+    return errors, warnings
 
 
 # -- the confirmation ----------------------------------------------------------------
@@ -594,13 +613,13 @@ def install(dry_run, unsupported):
     for warning in warnings:
         say(f"warning: {warning}")
     if errors:
-        raise SetupError("\n".join(errors))
+        raise SetupError("\n".join(map(str, errors)))
     if packages:
         offer_packages(packages, manager, dry_run)
         if not dry_run:
             errors, _, kind, (packages, manager) = preflight(unsupported)
             if errors or packages:
-                raise SetupError("\n".join(errors) or "The packages are still missing: "
+                raise SetupError("\n".join(map(str, errors)) or "The packages are still missing: "
                                  + ", ".join(packages))
     gnome = kind == "gnome"
 
@@ -617,19 +636,14 @@ def install(dry_run, unsupported):
             if not dry_run:
                 raise
             kept_out = already = False      # PyGObject still to be installed
-    if driver == "nvidia" and not unsupported:
-        raise SetupError("The Edge hangs off an NVIDIA GPU; leasing from NVIDIA's driver "
-                         "has not been tried.")
-    if driver not in DRIVERS_EXPECTED:
-        say(f"warning: the Edge's GPU uses {driver}, which has not been tried.")
-    elif driver not in DRIVERS_TRIED:
-        say(f"note: the Edge's GPU uses {driver}; so far only {', '.join(sorted(DRIVERS_TRIED))} "
-            "has been tried.")
-    if not gnome and (kind, driver) not in SERVICE_TRIED:
-        tried = ", ".join(f"{DESKTOPS[k]} on {d}" for k, d in sorted(SERVICE_TRIED))
-        say(f"note: the boot service that puts the EDID override in place has been tried with "
-            f"{tried} so far. If the Edge is not a device after this, or after the next boot, "
-            "an issue with `./edge_setup.py status` is welcome.")
+    errors, warnings = graphics(kind, driver, unsupported)
+    if errors:
+        raise SetupError("\n".join(map(str, errors)))
+    for warning in warnings:
+        say(f"note: {warning}")
+    if warnings:
+        say("If the Edge is not a device after this, or after the next boot, an issue with "
+            "`./edge_setup.py status` is welcome.")
     old = [] if gnome else old_setup()
 
     command = kiosk_exec(kiosk_unit_file().read_text())
@@ -863,6 +877,56 @@ def status():
     return run(["sudo", *part], check=False).returncode
 
 
+def look():
+    """What `check --json` prints: whether device mode can work here, the
+    reasons if not, what is untried, and what the install would add."""
+    errors, warnings, kind, (packages, manager) = preflight(False)
+    edge = None
+    try:
+        edge, _ = find_edge(edge_hw.connectors(), edge_hw.active_override())
+    except SetupError as e:
+        errors.append(e.args[0])
+    # The desktop's own reason says enough when it is an untried one.
+    if edge and kind:
+        for found, more in zip((errors, warnings), graphics(kind, edge["driver"], False)):
+            found += more
+    return {
+        "format": CHECK_FORMAT,
+        "possible": not errors,
+        "installed": installed_method() is not None,
+        "reasons": [reason.as_dict() for reason in errors],
+        "notes": [reason.as_dict() for reason in warnings],
+        "packages": {"names": packages,
+                     "command": install_command(manager, packages) if packages else [],
+                     "restart": bool(packages) and manager == "rpm-ostree"},
+        "desktop": kind,
+        "connector": edge["name"] if edge else None,
+        "driver": edge["driver"] if edge else None,
+    }
+
+
+def check(as_json):
+    """Exit 0 whenever there is an answer, whichever it is."""
+    found = look()
+    if as_json:
+        say(json.dumps(found, indent=2, ensure_ascii=False))
+        return 0
+    if found["possible"]:
+        say(f"Device mode can work on this computer (the Edge on {found['connector']}, "
+            f"{found['driver']}, with {DESKTOPS[found['desktop']]}).")
+    else:
+        say("Device mode cannot work on this computer as it is:")
+    for reason in found["reasons"]:
+        say(f"  - {reason['text']['en']}")
+    for note in found["notes"]:
+        say(f"note: {note['text']['en']}")
+    if found["packages"]["names"]:
+        say(f"The install would add: {', '.join(found['packages']['names'])}"
+            + (", which needs a restart first." if found["packages"]["restart"] else "."))
+    say(f"Device mode is {'' if found['installed'] else 'not '}installed.")
+    return 0
+
+
 def copy_files():
     """This checkout's files into TARGET, and the shim built there."""
     TARGET.mkdir(parents=True, exist_ok=True)
@@ -901,6 +965,8 @@ def main(argv):
             return install("--dry-run" in args, "--unsupported" in args)
         if args == ["uninstall"]:
             return uninstall()
+        if args[:1] == ["check"] and args[1:] in ([], ["--json"]):
+            return check("--json" in args)
         if args == ["status"]:
             return status()
         if args == ["update"]:

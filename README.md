@@ -256,6 +256,7 @@ changed, run `install` again.
 ## Checking on it
 
 ```bash
+./edge_setup.py check      # can device mode work here, and why not if it can't
 ./edge_setup.py status
 journalctl -b -u xeneon-edge-device
 journalctl --user -u edge-kiosk -u edge-lock-watch -b
@@ -279,6 +280,35 @@ Harmless lines in the kiosk log: `Failed to drop master`, `failed to get
 read-only DRM FD`, `Failed to create wlr_drm_lease_manager_v1`, the Xwayland
 socket errors, and `Permission denied` for every input device except the
 touchscreen (cage is meant not to get them).
+
+## For other programs
+
+`./edge_setup.py check --json` tells another program, such as Edge Dash's
+settings window, whether device mode can work on this computer. It only
+reads, needs no password and opens no window. It has to run in the user's
+session, where `XDG_CURRENT_DESKTOP` and `XDG_SESSION_TYPE` are set, which a
+systemd user service has too. It exits with 0 whenever there is an answer,
+whichever it is, and prints:
+
+| Field | |
+|---|---|
+| `format` | 1. New fields and new reasons don't change it |
+| `possible` | whether `install` would go ahead |
+| `installed` | whether device mode is installed |
+| `reasons` | why it isn't possible, all that were found |
+| `notes` | what hasn't been tried yet with this setup; it doesn't stop the install |
+| `packages` | what the install would add: their `names`, the `command`, and whether it needs a `restart` first |
+| `desktop` | `kde`, `gnome`, `hyprland` or null |
+| `connector`, `driver` | where the Edge is connected, such as `DP-3` and `amdgpu`, or null |
+
+Each reason and note has a fixed `id` and its `text` in `en` and `de`, so a
+program can show one it doesn't know yet:
+
+```json
+{"id": "nvidia", "text": {"en": "The Edge hangs off an NVIDIA GPU; ...", "de": "..."}}
+```
+
+The texts are in `edge_reasons.py`.
 
 ## Screenshots
 

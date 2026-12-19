@@ -269,6 +269,33 @@ class UninstallDeclined(unittest.TestCase):
 
 
 class Identify(unittest.TestCase):
+    def test_every_key_is_told(self):
+        try:
+            from PySide6 import QtTest  # noqa: F401
+        except ImportError:
+            self.skipTest("no PySide6")
+        script = """if True:
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            import identify
+            from PySide6.QtCore import Qt
+            from PySide6.QtGui import QGuiApplication
+            from PySide6.QtTest import QTest
+            app = QGuiApplication(["x"])
+            window = identify.CodeWindow("417")
+            window.show()
+            K = Qt.Key
+            for key in (K.Key_Backspace, K.Key_4, K.Key_A, K.Key_2, K.Key_Backspace, K.Key_1,
+                        K.Key_7, K.Key_Return, K.Key_Return, K.Key_3, K.Key_Backspace):
+                QTest.keyClick(window, key)
+            """
+        result = subprocess.run([sys.executable, "-I", "-c", script, str(ROOT)], text=True,
+                                capture_output=True, timeout=30,
+                                env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+        self.assertEqual(result.stdout.splitlines(), [
+            "typing 4", "typing 42", "typing 4", "typing 41", "typing 417", "typed 417",
+            "typing 3", "typing"], result.stderr)
+
     def test_a_missing_screen_is_reported(self):
         try:
             import PySide6  # noqa: F401

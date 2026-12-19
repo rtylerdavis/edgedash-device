@@ -11,7 +11,9 @@ On stdout, one line each, for the installer:
     shown NAME        the window is on NAME (checked after it appeared)
     elsewhere NAME    the compositor put it on NAME instead; exits 4
     missing           no screen by that name; exits 3
-    typed CODE        digits typed into the window itself, then Enter
+    typing DIGITS     what is typed into the window itself so far, after every
+                      key that changes it; nothing after "typing" once it is empty
+    typed CODE        the same, after Enter
     cancelled         Escape in the window; exits 5
 
 A full-screen window may take the keyboard from the terminal, so digits
@@ -74,11 +76,13 @@ class CodeWindow(QRasterWindow):
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if self.typed:
                 say(f"typed {self.typed}")
-            self.typed = ""
-        elif key == Qt.Key.Key_Backspace:
+                self.typed = ""
+        elif key == Qt.Key.Key_Backspace and self.typed:
             self.typed = self.typed[:-1]
+            say(f"typing {self.typed}".rstrip())
         elif event.text().isdigit():
             self.typed += event.text()
+            say(f"typing {self.typed}")
 
 
 def main():

@@ -39,10 +39,13 @@ SYSTEMCTL = LOG + 'echo "systemctl says hello"\n'
 ROOT_SETUP = LOG + 'echo "the root part, $1"\nexit "${ROOT_EXIT:-0}"\n'
 #: Like identify.py: says where it is, and stays until its input closes.
 IDENTIFY = '''\
+import os
 import sys
 with open(__file__ + ".args", "w") as f:
     f.write("\\n".join(sys.argv[1:]))
 print("shown DP-3", flush=True)
+if os.path.exists(__file__ + ".says"):
+    print(open(__file__ + ".says").read(), flush=True)
 sys.stdin.read()
 '''
 
@@ -135,7 +138,8 @@ class Run(Computer):
     """install and uninstall in this process, with the hardware made up."""
 
     def go(self, *args, typed="", packages=(), kind="hyprland", nondesktop=False, patches=()):
-        """The events, with typed as the other program's answers."""
+        """The events, with typed as the other program's answers; None for
+        one that says nothing and keeps the line open."""
         out = io.StringIO()
         unit = self.home / "edge-kiosk.service"
         unit.write_text(f"[Service]\nExecStart={sys.executable} -m qml_kiosk.main\n")
@@ -150,9 +154,12 @@ class Run(Computer):
 
         found = [([], [], kind, (list(packages), "dnf")), ([], [], kind, ([], "dnf"))]
         read, write = os.pipe()
-        os.write(write, typed.encode())
-        os.close(write)
         with contextlib.ExitStack() as stack:
+            if typed is None:
+                stack.callback(os.close, write)
+            else:
+                os.write(write, typed.encode())
+                os.close(write)
             stack.enter_context(mock.patch.dict(os.environ, self.env, clear=True))
             stack.enter_context(mock.patch.multiple(
                 setup, front=setup.Terminal(), HERE=self.here, TARGET=target,
@@ -195,6 +202,15 @@ class Run(Computer):
         log = [e["line"] for e in self.events if e["event"] == "log"]
         self.assertIn("systemctl says hello", log)
         self.assertIn("the root part, install", log)
+
+    def test_the_code_typed_on_the_edge_is_seen_live(self):
+        (self.here / "identify.py.says").write_text(
+            "typing 1\ntyping\ntyping 4\ntyping 42\ntyped 42\n"
+            "typing 4\ntyping 41\ntyping 417\ntyped 417\n")
+        self.assertEqual([e for e, _ in self.go("install", "--json", typed=None)], [
+            "step", "code", *["typing"] * 4, "code", *["typing"] * 3, "step", "done"])
+        self.assertEqual([e["digits"] for e in self.events if e["event"] == "typing"],
+                         ["1", "", "4", "42", "4", "41", "417"])
 
     def test_a_reinstall_needs_no_code(self):
         self.assertEqual(self.go("install", "--json", nondesktop=True), [
@@ -380,7 +396,7 @@ class Texts(unittest.TestCase):
 
     def test_the_readme_lists_the_events(self):
         readme = (ROOT / "README.md").read_text()
-        for event in ("step", "code", "done", "failed", "log"):
+        for event in ("step", "code", "typing", "done", "failed", "log"):
             self.assertIn(f"| `{event}` |", readme)
 
 

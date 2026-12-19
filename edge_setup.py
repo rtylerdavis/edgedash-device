@@ -156,6 +156,10 @@ class Terminal:
     def wrong_code(self):
         self.say("That is not the code on the screen. Try again, or Enter to cancel.")
 
+    def typing(self, digits):
+        """What is typed on the Edge so far; here the terminal's own line
+        would not match it."""
+
     def code_hint(self):
         """Other words under the code on the Edge than identify.py's own."""
         return None
@@ -214,6 +218,9 @@ class Events:
 
     def wrong_code(self):
         self.send("code", **Reason("wrong-code").as_dict())
+
+    def typing(self, digits):
+        self.send("typing", digits=digits)
 
     def code_hint(self):
         return Reason("code-hint").as_dict()["text"][self.lang]
@@ -612,20 +619,26 @@ def confirm(connector, python):
         attempts = 0
         while attempts < CODE_ATTEMPTS:
             ready, _, _ = select.select([sys.stdin, proc.stdout], [], [])
-            answers = []
+            # In the order they came: ("typed", code) from either side, and
+            # ("typing", digits) from the window.
+            told = []
             if sys.stdin in ready:
-                answers += stdin.read()
+                told += [("typed", line) for line in stdin.read()]
                 if stdin.closed:
                     return False
             if proc.stdout in ready:
                 for line in window.read():
                     if line == "cancelled":
                         return False
-                    if line.startswith("typed "):
-                        answers.append(line.split()[1])
+                    word, _, digits = line.partition(" ")
+                    if word in ("typing", "typed"):
+                        told.append((word, digits))
                 if window.closed:
                     return False
-            for answer in answers:
+            for word, answer in told:
+                if word == "typing":
+                    front.typing(answer)
+                    continue
                 if answer in ("", "q"):
                     return False
                 if answer == code:

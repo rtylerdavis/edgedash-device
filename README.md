@@ -325,7 +325,8 @@ it is:
 | `event` | |
 |---|---|
 | `step` | something is under way, or the desktop asks something: show the `text` |
-| `code` | the Edge shows the code: show the `text`, ask for the code, and write it to the installer's input as one line. It comes again after a wrong code, three tries in all. An empty line cancels, and so does closing the input |
+| `code` | the Edge shows the code: show the `text`, ask for the code, and write it to the installer's input as one line. It comes again after a wrong code, three tries in all: start again with an empty field. An empty line cancels, and so does closing the input |
+| `typing` | someone types the code on the Edge itself: show the `digits` so far in the field for the code |
 | `done` | the end, and it worked: show the `text`, and the `notes` if there are any |
 | `failed` | the end, and it did not: show the `reasons`. `command` is one to run in a terminal instead, as a list, or empty |
 | `log` | a `line` of what went on underneath, in English: for a details view or a bug report |
@@ -338,7 +339,8 @@ it is:
 ```
 
 Like the reasons, steps and endings have an `id` and a `text` in `en` and
-`de`. The last line is always `done` (exit code 0) or `failed` (1).
+`de`. The last line is always `done` (exit code 0) or `failed` (1). Leave out
+an `event` you don't know: a later version may have more.
 
 - **The password** is asked for by the desktop's own password window, through
   `pkexec`: once, before anything changes, and neither program sees it.
@@ -351,8 +353,8 @@ Like the reasons, steps and endings have an `id` and a `text` in `en` and
   them before someone starts the install. Where they need a restart first
   (`rpm-ostree`), install stops and says so.
 - **The code can also be typed on the Edge itself:** on Hyprland and GNOME the
-  code's window takes the keyboard. So `step` can follow `code` without an
-  answer. `--lang=de` shows the words under the code in German.
+  code's window takes the keyboard. Each key arrives as `typing`, and after
+  Enter the next `step` follows without an answer from you. `--lang=de` shows the words under the code in German.
 - **After the code it finishes what it began,** even when nobody reads its
   output any more. A service that starts it should do so in a scope of its
   own (`systemd-run --user --scope`), or a restart of that service ends it

@@ -125,7 +125,7 @@ class Install(unittest.TestCase):
                 mock.patch.object(setup, "run", side_effect=AssertionError("ran something")), \
                 contextlib.redirect_stdout(io.StringIO()), \
                 self.assertRaises(setup.SetupError) as caught:
-            setup.install(False, False)
+            setup.install(setup.Sudo(), False, False)
         return str(caught.exception)
 
     def test_the_edge_on_nvidia(self):

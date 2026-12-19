@@ -1,6 +1,6 @@
 """Show a code full screen on one output, so a person can confirm it is the Edge.
 
-    identify.py --connector DP-3 --code 417 [--timeout SECONDS]
+    identify.py --connector DP-3 --code 417 [--hint TEXT] [--timeout SECONDS]
 
 Run with the Python that runs the Edge Dash kiosk, which has PySide6. It
 places the window the way the kiosk places itself: the screen whose name is
@@ -31,6 +31,10 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QRasterWindo
 #: How long after showing the window to ask which screen it is on. Qt learns
 #: that from the compositor once the surface is mapped.
 SETTLE_MS = 800
+#: What to do with the code, when an install from a terminal asks for it.
+HINT = ("If this is your Xeneon Edge, type this code and press Enter, here or in the\n"
+        "installer's terminal. This screen then becomes the dashboard device. "
+        "Escape cancels.")
 
 
 def say(line):
@@ -38,9 +42,9 @@ def say(line):
 
 
 class CodeWindow(QRasterWindow):
-    def __init__(self, code):
+    def __init__(self, code, hint=HINT):
         super().__init__()
-        self.code = code
+        self.code, self.hint = code, hint
         self.typed = ""
 
     def paintEvent(self, _event):
@@ -59,9 +63,7 @@ class CodeWindow(QRasterWindow):
         p.setPen(QColor("#bbbbbb"))
         p.drawText(0, int(h * 0.70), w, int(h * 0.28),
                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
-                   "If this is your Xeneon Edge, type this code and press Enter, here or in the\n"
-                   "installer's terminal. This screen then becomes the dashboard device. "
-                   "Escape cancels.")
+                   self.hint)
         p.end()
 
     def keyPressEvent(self, event):
@@ -83,6 +85,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--connector", required=True)
     parser.add_argument("--code", required=True)
+    parser.add_argument("--hint", default=HINT)
     parser.add_argument("--timeout", type=float, default=180)
     args = parser.parse_args()
 
@@ -92,7 +95,7 @@ def main():
         say("missing")
         return 3
 
-    window = CodeWindow(args.code)
+    window = CodeWindow(args.code, args.hint)
     window.setTitle("Edge device setup")
     window.setScreen(screen)
     window.setGeometry(screen.geometry())

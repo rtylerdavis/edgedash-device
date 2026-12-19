@@ -161,9 +161,15 @@ class Packages(unittest.TestCase):
 
     def test_rpm_ostree_is_not_run_here(self):
         # Layered packages only arrive with the next boot.
-        with self.assertRaisesRegex(setup.SetupError, "(?s)rpm-ostree install cage.*reboot"), \
-                contextlib.redirect_stdout(io.StringIO()):
-            setup.offer_packages(["cage"], "rpm-ostree", dry_run=False)
+        with self.assertRaisesRegex(setup.SetupError, "(?s)rpm-ostree install cage.*restart"):
+            setup.add_packages(None, ["cage"], "rpm-ostree", dry_run=False)
+
+    def test_a_dry_run_only_says_so(self):
+        for manager in ("rpm-ostree", "dnf"):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                setup.add_packages(None, ["cage"], manager, dry_run=True)
+            self.assertIn(f"sudo {manager} install", out.getvalue())
 
     def test_what_each_provides(self):
         self.assertEqual(setup.packages_for(["cage", "gcc"], "apt"),
@@ -207,13 +213,13 @@ class SudoFirst(unittest.TestCase):
         self.fake(1)
         with self.assertRaisesRegex(setup.SetupError, "Nothing was changed"), \
                 contextlib.redirect_stdout(io.StringIO()):
-            setup.uninstall()
+            setup.uninstall(setup.Sudo())
         self.assertEqual(self.calls, [["sudo", "-v"]])
 
     def test_sudo_goes_first(self):
         self.fake(0)
         with contextlib.redirect_stdout(io.StringIO()):
-            setup.sudo_first()
+            setup.Sudo().start()
         self.assertEqual(self.calls, [["sudo", "-v"]])
 
 
@@ -253,7 +259,7 @@ class UninstallDeclined(unittest.TestCase):
 
     def test_the_lock_watcher_and_the_kiosk_come_back(self):
         with self.assertRaises(setup.SetupError), contextlib.redirect_stdout(io.StringIO()):
-            setup.uninstall()
+            setup.uninstall(setup.Sudo())
         self.assertTrue(setup.DROPIN.exists())
         self.assertTrue(setup.LOCK_UNIT.exists())
         self.assertEqual(self.calls[-2:], [

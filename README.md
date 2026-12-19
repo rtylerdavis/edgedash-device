@@ -285,16 +285,20 @@ touchscreen (cage is meant not to get them).
 
 ## For other programs
 
-`./edge_setup.py check --json` tells another program, such as Edge Dash's
-settings window, whether device mode can work on this computer. It only
-reads, needs no password and opens no window. It has to run in the user's
-session, where `XDG_CURRENT_DESKTOP` and `XDG_SESSION_TYPE` are set, which a
-systemd user service has too. It exits with 0 whenever there is an answer,
-whichever it is, and prints:
+With `--json`, another program, such as Edge Dash's settings window, can
+check, install and uninstall device mode, with no terminal. It has to run in
+the user's session, where `XDG_CURRENT_DESKTOP` and `XDG_SESSION_TYPE` are
+set, which a systemd user service has too.
+
+### Can it work here?
+
+`./edge_setup.py check --json` only reads, needs no password and opens no
+window. It exits with 0 whenever there is an answer, whichever it is, and
+prints:
 
 | Field | |
 |---|---|
-| `format` | 1. New fields and new reasons don't change it |
+| `format` | 1, for install and uninstall too. New fields, reasons and steps don't change it |
 | `possible` | whether `install` would go ahead |
 | `installed` | whether device mode is installed |
 | `reasons` | why it isn't possible, all that were found |
@@ -311,6 +315,54 @@ program can show one it doesn't know yet:
 ```
 
 The texts are in `edge_reasons.py`.
+
+### Install and uninstall
+
+`./edge_setup.py install --json` and `./edge_setup.py uninstall --json` print
+what happens as it happens, one JSON object per line. `event` says what kind
+it is:
+
+| `event` | |
+|---|---|
+| `step` | something is under way, or the desktop asks something: show the `text` |
+| `code` | the Edge shows the code: show the `text`, ask for the code, and write it to the installer's input as one line. It comes again after a wrong code, three tries in all. An empty line cancels, and so does closing the input |
+| `done` | the end, and it worked: show the `text`, and the `notes` if there are any |
+| `failed` | the end, and it did not: show the `reasons`. `command` is one to run in a terminal instead, as a list, or empty |
+| `log` | a `line` of what went on underneath, in English: for a details view or a bug report |
+
+```json
+{"event": "step", "id": "password", "text": {"en": "The desktop now asks ...", "de": "..."}}
+{"event": "code", "id": "code", "text": {"en": "A code now fills your Xeneon Edge ...", "de": "..."}}
+{"event": "step", "id": "switching", "text": {"en": "Setting up the Edge ...", "de": "..."}}
+{"event": "done", "id": "installed", "text": {"en": "Done. ...", "de": "..."}, "notes": []}
+```
+
+Like the reasons, steps and endings have an `id` and a `text` in `en` and
+`de`. The last line is always `done` (exit code 0) or `failed` (1).
+
+- **The password** is asked for by the desktop's own password window, through
+  `pkexec`: once, before anything changes, and neither program sees it.
+  Declined, nothing has changed. That one answer starts `root-helper.sh`,
+  which can add the packages from the check, do the root part of install and
+  uninstall, and nothing else, and which ends with the installer. A desktop
+  with no password window running, as on some minimal Hyprland setups, gets
+  `failed` with the command for a terminal.
+- **Packages** the check lists are installed without another question, so show
+  them before someone starts the install. Where they need a restart first
+  (`rpm-ostree`), install stops and says so.
+- **The code can also be typed on the Edge itself:** on Hyprland and GNOME the
+  code's window takes the keyboard. So `step` can follow `code` without an
+  answer. `--lang=de` shows the words under the code in German.
+- **After the code it finishes what it began,** even when nobody reads its
+  output any more. A service that starts it should do so in a scope of its
+  own (`systemd-run --user --scope`), or a restart of that service ends it
+  half way.
+- On GNOME, the `keep-changes` step has to be answered in GNOME's own window
+  within about 20 seconds.
+- After `failed`, run the check again: if `installed` is true, something is
+  in place already, and uninstall takes it back.
+- `install --json --dry-run` goes as far as the code, with no password, and
+  changes nothing.
 
 ## Screenshots
 

@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
 """Set up the Xeneon Edge as a device for Edge Dash, or take that back.
 
-    ./edge_setup.py install [--dry-run] [--unsupported]
-    ./edge_setup.py uninstall
+    ./edge_setup.py install [--dry-run] [--unsupported] [--json [--lang=de]]
+    ./edge_setup.py uninstall [--json]
     ./edge_setup.py check [--json]
     ./edge_setup.py status
     ./edge_setup.py update
@@ -10,6 +10,9 @@
 check says whether device mode can work on this computer, and why not if it
 cannot. It only reads, needs no password and opens no window, so another
 program can call it; --json is for that (README.md, "For other programs").
+With --json, install and uninstall need no terminal either: they print what
+happens as JSON, one event per line, and the desktop's own password window
+asks for the password.
 
 update copies a newer checkout's launcher over the installed one and
 restarts it, with no root part: after a git pull, for example.
@@ -39,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 
 HERE = pathlib.Path(__file__).resolve().parent
 # -I leaves the script's own folder off the module path.
@@ -58,8 +62,8 @@ KIOSK_UNIT = "edge-kiosk.service"
 
 #: What install copies into TARGET; lease_shim.so is built there.
 FILES = ("edge_device.py", "edge_hw.py", "edge_mutter.py", "edge_reasons.py",
-         "edge_setup.py", "identify.py", "lease_shim.c", "root-setup.sh", "71-xeneon-edge-touch.rules",
-         "72-xeneon-edge-hotplug.rules", "README.md")
+         "edge_setup.py", "identify.py", "lease_shim.c", "root-helper.sh", "root-setup.sh",
+         "71-xeneon-edge-touch.rules", "72-xeneon-edge-hotplug.rules", "README.md")
 DESKTOPS = {"kde": "KDE Plasma", "hyprland": "Hyprland", "gnome": "GNOME"}
 #: Where the boot service has been tried, as desktop and GPU driver. Before
 #: it, the override went on the kernel command line, which KDE and Hyprland
@@ -83,7 +87,8 @@ COMMANDS = {"kde": ("cage", "gcc", "gdbus", "kwriteconfig6", "kreadconfig6", "su
             None: ("cage", "gcc", "gdbus", "sudo", "systemctl")}
 #: The packages that provide what device mode itself needs, by package
 #: manager. "gi" is PyGObject, which GNOME's path imports. Desktop tools
-#: (KDE's, GNOME's) are the system's, not installed here.
+#: (KDE's, GNOME's) are the system's, not installed here. root-helper.sh
+#: has its own list of these and of INSTALL_COMMANDS.
 PACKAGES = {
     "dnf": {"cage": "cage", "gcc": "gcc", "gdbus": "glib2", "gi": "python3-gobject"},
     "apt": {"cage": "cage", "gcc": "build-essential", "gdbus": "libglib2.0-bin",
@@ -107,8 +112,8 @@ MONITORS_XML = CONFIG / "monitors.xml"
 KEEP_SECONDS = 40
 #: GPU drivers it has been tried with; nvidia is refused, others warned about.
 DRIVERS_TRIED = {"amdgpu", "i915", "xe"}
-#: The shape of what `check --json` prints. A new field or a new reason does
-#: not change it; a field that goes away or means something else does.
+#: The shape of what --json prints. A new field, reason or step does not
+#: change it; one that goes away or means something else does.
 CHECK_FORMAT = 1
 #: How long the code window may take to appear.
 IDENTIFY_START_SECONDS = 20
@@ -116,15 +121,251 @@ CODE_ATTEMPTS = 3
 
 
 class SetupError(Exception):
-    pass
+    """What stops this: one or more Reasons, or plain text where no other
+    program gets to see it. command is one to run in a terminal instead."""
+
+    def __init__(self, *reasons, command=None):
+        super().__init__(*reasons)
+        self.command = command
+
+    def __str__(self):
+        return "\n".join(map(str, self.args))
+
+
+# -- who it talks to -------------------------------------------------------------
+
+class Terminal:
+    """Someone at a terminal, who reads and types there."""
+
+    def say(self, message):
+        print(message, flush=True)
+
+    def run(self, cmd, check, **kwargs):
+        return subprocess.run(cmd, check=check, text=True, **kwargs)
+
+    def step(self, key, **values):
+        self.say(str(Reason(key, **values)))
+
+    def code(self, connector):
+        self.say(f"A code is now showing full screen on {connector}.")
+        self.say("Look at your Xeneon Edge and type the code you see there, then Enter.")
+        self.say("If the code window took the keyboard, as it does on some desktops, type it "
+                 "there instead; either works.")
+        self.say("If the code is on another screen, or on none, just press Enter to cancel.")
+
+    def wrong_code(self):
+        self.say("That is not the code on the screen. Try again, or Enter to cancel.")
+
+    def code_hint(self):
+        """Other words under the code on the Edge than identify.py's own."""
+        return None
+
+    def done(self, reason, notes=()):
+        self.say("")
+        for text in (reason, *notes):
+            self.say(str(text))
+        return 0
+
+    def failed(self, error):
+        self.say(str(error))
+        return 1
+
+    def root(self):
+        return Sudo()
+
+
+class Events:
+    """Another program, such as Edge Dash's settings window: one JSON object
+    per line, as README.md describes under "For other programs"."""
+
+    def __init__(self, out, lang="en"):
+        self.out, self.lang = out, lang
+
+    def send(self, event, **fields):
+        try:
+            print(json.dumps({"event": event, **fields}), file=self.out, flush=True)
+        except OSError:
+            # Nobody reads any more. What has begun is still finished: half
+            # an install is worse than one nobody watched.
+            pass
+
+    def say(self, message):
+        for line in str(message).splitlines():
+            if line.strip():
+                self.send("log", line=line)
+
+    def run(self, cmd, check, **kwargs):
+        if kwargs.get("capture_output") or "stdout" in kwargs:
+            return subprocess.run(cmd, check=check, text=True, **kwargs)
+        # Its output would land between the events.
+        result = subprocess.run(cmd, check=False, text=True, errors="replace",
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, **kwargs)
+        self.say(result.stdout)
+        if check:
+            result.check_returncode()
+        return result
+
+    def step(self, key, **values):
+        self.send("step", **Reason(key, **values).as_dict())
+
+    def code(self, connector):
+        self.send("code", **Reason("code", connector=connector).as_dict())
+
+    def wrong_code(self):
+        self.send("code", **Reason("wrong-code").as_dict())
+
+    def code_hint(self):
+        return Reason("code-hint").as_dict()["text"][self.lang]
+
+    def done(self, reason, notes=()):
+        self.send("done", **reason.as_dict(), notes=[note.as_dict() for note in notes])
+        return 0
+
+    def failed(self, error):
+        self.send("failed", reasons=[reason.as_dict() for reason in error.args],
+                  command=error.command or [])
+        return 1
+
+    def root(self):
+        return PasswordWindow()
+
+
+#: Who this run talks to; main() changes it for --json.
+front = Terminal()
 
 
 def say(message=""):
-    print(message, flush=True)
+    front.say(message)
 
 
 def run(cmd, check=True, **kwargs):
-    return subprocess.run(cmd, check=check, text=True, **kwargs)
+    return front.run(cmd, check, **kwargs)
+
+
+# -- the root part ---------------------------------------------------------------
+
+class Sudo:
+    """The root part from a terminal, with sudo, which asks there."""
+
+    def start(self):
+        """sudo's password now, before anything changes, so a cancelled prompt
+        leaves everything as it was (and the Edge not dark half way)."""
+        say("sudo may ask for your password now, before anything changes or shows.")
+        if run(["sudo", "-v"], check=False).returncode != 0:
+            raise SetupError(Reason("sudo-declined"))
+
+    def packages(self, packages, manager):
+        """Install the packages device mode needs, once the user agrees."""
+        command = install_command(manager, packages)
+        say(f"Device mode needs packages that are not installed: {', '.join(packages)}.")
+        say(f"  {' '.join(command)}")
+        try:
+            answer = input("Install them now? [y/N] ").strip().lower()
+        except EOFError:
+            answer = ""
+        if answer not in ("y", "yes"):
+            raise SetupError(f"Install them yourself with: {' '.join(command)}\n"
+                             "then run this again.")
+        try:
+            run(command)
+        except subprocess.CalledProcessError as e:
+            hint = " Running sudo apt update first may help." if manager == "apt" else ""
+            raise SetupError(
+                f"Installing the packages failed (exit {e.returncode}).{hint}") from e
+
+    def run(self, folder, *args):
+        """root-setup.sh in folder, with these arguments."""
+        say("Now the root part, with sudo.")
+        run(["sudo", "bash", str(folder / "root-setup.sh"), *args])
+
+    def close(self):
+        pass
+
+
+class PasswordWindow:
+    """The root part without a terminal. pkexec has the desktop's own password
+    window ask, so the password never comes near this program, and starts
+    root-helper.sh with it: that does the few things it knows when told to,
+    so one password is enough for all of them."""
+
+    def __init__(self):
+        self.helper = None
+
+    def start(self):
+        if self.helper:
+            return
+        retry = [str(HERE / "edge_setup.py"), *(a for a in sys.argv[1:]
+                                                if a != "--json" and not a.startswith("--lang="))]
+        no_window = SetupError(Reason("no-password-window", command=shlex.join(retry)),
+                               command=retry)
+        if shutil.which("pkexec") is None:
+            raise no_window
+        front.step("password")
+        # Without its own way of asking in a terminal: whoever started this
+        # may have one open that nobody looks at. In a session of its own, so
+        # that Ctrl+C there does not end it in the middle of something.
+        helper = subprocess.Popen(
+            ["pkexec", "--disable-internal-agent", "/bin/bash", str(HERE / "root-helper.sh")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace", start_new_session=True)
+        told = []
+        for line in helper.stdout:
+            if line.strip() == "ready":
+                self.helper = helper
+                return
+            told.append(line)
+            say(line)
+        helper.stdin.close()
+        helper.stdout.close()
+        code = helper.wait()
+        if "No authentication agent" in "".join(told):
+            raise no_window
+        raise SetupError(Reason("password-declined" if code == 126 else "password-refused"))
+
+    def ask(self, *args):
+        """One of root-helper.sh's commands, to its end."""
+        code = "none, it ended early"
+        try:
+            print(*args, file=self.helper.stdin, flush=True)
+            for line in self.helper.stdout:
+                if line.startswith("exit "):
+                    code = int(line.split()[1])
+                    break
+                say(line.removeprefix(": "))
+        except OSError:
+            pass            # gone; code says so
+        if code != 0:
+            raise subprocess.CalledProcessError(code, ["root-helper.sh", *args])
+
+    def packages(self, packages, manager):
+        # The check names them, so whoever started this has seen them.
+        self.start()
+        front.step("packages", names=", ".join(packages))
+        try:
+            self.ask("packages", manager, *packages)
+        except subprocess.CalledProcessError as e:
+            command = install_command(manager, packages)
+            raise SetupError(Reason("packages-failed", names=", ".join(packages),
+                                    command=shlex.join(command)), command=command) from e
+
+    def run(self, _folder, *args):
+        # The same files: install copied them from here.
+        self.ask(*args)
+
+    def close(self):
+        """It ends by itself once nobody can ask it any more."""
+        if self.helper is None:
+            return
+        for pipe in (self.helper.stdin, self.helper.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+        try:
+            self.helper.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 # -- what is there ---------------------------------------------------------------
@@ -236,33 +477,21 @@ def install_command(manager, packages):
     return INSTALL_COMMANDS[manager] + packages
 
 
-def offer_packages(packages, manager, dry_run):
-    """Install the packages device mode needs, once the user agrees."""
+def add_packages(root, packages, manager, dry_run):
+    """Have the packages device mode needs installed, or say how."""
     command = install_command(manager, packages)
-    say(f"Device mode needs packages that are not installed: {', '.join(packages)}.")
     if manager == "rpm-ostree":
         # Layered packages arrive with the next boot, so this run cannot go on.
-        if dry_run:
-            say(f"install would stop and ask you to run: {' '.join(command)}, and reboot")
-            return
-        raise SetupError(f"On this image-based system, add them with:\n  {' '.join(command)}\n"
-                         "then reboot and run this again.")
-    if dry_run:
+        reason = Reason("packages-restart", names=", ".join(packages),
+                        command=shlex.join(command))
+        if not dry_run:
+            raise SetupError(reason, command=command)
+        say(f"install would stop here: {reason}")
+    elif dry_run:
+        say(f"Device mode needs packages that are not installed: {', '.join(packages)}.")
         say(f"install would offer to run: {' '.join(command)}")
-        return
-    say(f"  {' '.join(command)}")
-    try:
-        answer = input("Install them now? [y/N] ").strip().lower()
-    except EOFError:
-        answer = ""
-    if answer not in ("y", "yes"):
-        raise SetupError(f"Install them yourself with: {' '.join(command)}\n"
-                         "then run this again.")
-    try:
-        run(command)
-    except subprocess.CalledProcessError as e:
-        hint = " Running sudo apt update first may help." if manager == "apt" else ""
-        raise SetupError(f"Installing the packages failed (exit {e.returncode}).{hint}") from e
+    else:
+        root.packages(packages, manager)
 
 
 def preflight(unsupported):
@@ -349,6 +578,8 @@ def confirm(connector, python):
     """Show a code on `connector` and have the person type it."""
     code = str(secrets.randbelow(900) + 100)
     cmd = [python, "-I", str(HERE / "identify.py"), "--connector", connector, "--code", code]
+    if front.code_hint():
+        cmd += ["--hint", front.code_hint()]
     # Not a child of this terminal: Hyprland with window swallowing (CachyOS's
     # default) hides the terminal a new window comes from, and with it this
     # prompt. setsid -f leaves the window to whoever adopts orphans. It is
@@ -364,24 +595,19 @@ def confirm(connector, python):
         while not shown:
             ready, _, _ = select.select([proc.stdout], [], [], IDENTIFY_START_SECONDS)
             if not ready:
-                raise SetupError("The code window did not appear.")
+                raise SetupError(Reason("code-window-missing"))
             for line in window.read():
                 if line.startswith("shown "):
                     shown = True
                 elif line == "missing":
-                    raise SetupError(f"The desktop has no screen called {connector}, so the "
-                                     "code cannot be shown on it.")
+                    raise SetupError(Reason("code-no-screen", connector=connector))
                 elif line.startswith("elsewhere "):
-                    raise SetupError(f"The code window landed on {line.split()[1]} instead of "
-                                     f"{connector}; stopping rather than risk the wrong screen.")
+                    raise SetupError(Reason("code-elsewhere", other=line.split()[1],
+                                            connector=connector))
             if window.closed and not shown:
-                raise SetupError(f"The code window could not start ({python} needs PySide6).")
+                raise SetupError(Reason("code-window-failed", python=python))
 
-        say(f"A code is now showing full screen on {connector}.")
-        say("Look at your Xeneon Edge and type the code you see there, then Enter.")
-        say("If the code window took the keyboard, as it does on some desktops, type it there "
-            "instead; either works.")
-        say("If the code is on another screen, or on none, just press Enter to cancel.")
+        front.code(connector)
         stdin = Lines(sys.stdin.fileno())
         attempts = 0
         while attempts < CODE_ATTEMPTS:
@@ -406,7 +632,7 @@ def confirm(connector, python):
                     return True
                 attempts += 1
                 if attempts < CODE_ATTEMPTS:
-                    say("That is not the code on the screen. Try again, or Enter to cancel.")
+                    front.wrong_code()
         return False
     finally:
         try:
@@ -425,6 +651,7 @@ def confirm(connector, python):
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+        proc.stdout.close()
         # Hyprland takes full screen from the kiosk on the Edge for the code
         # window and does not give it back (testing/REPORT-omarchy.md); restarted, it
         # places itself again. Not before the code is answered: a kiosk that
@@ -531,7 +758,7 @@ def gnome_for_lease(connector):
     try:
         return edge_mutter.is_for_lease(edge_mutter.current_state(), connector) is True
     except edge_mutter.MutterError as e:
-        raise SetupError(f"Cannot ask GNOME about its displays: {e}") from e
+        raise SetupError(Reason("gnome-silent", error=e)) from e
 
 
 def gnome_saved_for_lease(connector, state):
@@ -551,7 +778,7 @@ def gnome_edge_for_lease():
     try:
         state = edge_mutter.current_state()
     except edge_mutter.MutterError as e:
-        raise SetupError(f"Cannot ask GNOME about its displays: {e}") from e
+        raise SetupError(Reason("gnome-silent", error=e)) from e
     return next((spec[0] for spec in edge_mutter.for_lease_specs(state)
                  if "XENEON EDGE" in spec[2]), None)
 
@@ -577,14 +804,13 @@ def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
     try:
         edge_mutter.set_for_lease(connector, on, persistent=True)
     except edge_mutter.MutterError as e:
-        raise SetupError(f"GNOME did not take the display settings: {e}") from e
-    say("GNOME now asks whether to keep the display settings: choose Keep Changes.")
+        raise SetupError(Reason("gnome-refused", error=e)) from e
+    front.step("keep-changes")
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
         time.sleep(0.5)
         if gnome_for_lease(connector) != on:
-            raise SetupError("GNOME put the display settings back, so Keep Changes was not "
-                             "chosen. Run this again and choose Keep Changes.")
+            raise SetupError(Reason("gnome-put-back"))
         if MONITORS_XML.exists() and MONITORS_XML.stat().st_mtime > before:
             return
     try:
@@ -593,38 +819,42 @@ def keep_gnome_setting(connector, on, wait=KEEP_SECONDS):
         saved = True        # cannot tell; the note below says what to check
     if on and not saved:
         # Set for lease before, unsaved: GNOME's undo looks like nothing.
-        raise SetupError("GNOME did not save the display settings, so Keep Changes was not "
-                         "chosen. Run this again and choose Keep Changes.")
+        raise SetupError(Reason("gnome-not-saved"))
     # No new monitors.xml, but the setting has outlived GNOME's prompt.
     say(f"note: {MONITORS_XML} did not change; check that the Edge stays as it is "
         "after you log in again.")
 
 
-def sudo_first():
-    """sudo's password now, before anything changes, so a cancelled prompt
-    leaves everything as it was (and the Edge not dark half way)."""
-    say("sudo may ask for your password now, before anything changes or shows.")
-    if run(["sudo", "-v"], check=False).returncode != 0:
-        raise SetupError("sudo did not go through. Nothing was changed.")
-
-
-def install(dry_run, unsupported):
+def install(root, dry_run, unsupported):
     errors, warnings, kind, (packages, manager) = preflight(unsupported)
     for warning in warnings:
         say(f"warning: {warning}")
     if errors:
-        raise SetupError("\n".join(map(str, errors)))
-    if packages:
-        offer_packages(packages, manager, dry_run)
-        if not dry_run:
-            errors, _, kind, (packages, manager) = preflight(unsupported)
-            if errors or packages:
-                raise SetupError("\n".join(map(str, errors)) or "The packages are still missing: "
-                                 + ", ".join(packages))
+        raise SetupError(*errors)
     gnome = kind == "gnome"
 
     edge, already = find_edge(edge_hw.connectors(), edge_hw.active_override())
     connector, driver = edge["name"], edge["driver"]
+    errors, warnings = graphics(kind, driver, unsupported)
+    if errors:
+        raise SetupError(*errors)
+    for warning in warnings:
+        say(f"note: {warning}")
+    if warnings:
+        say("If the Edge is not a device after this, or after the next boot, an issue with "
+            "`./edge_setup.py status` is welcome.")
+    command = kiosk_exec(kiosk_unit_file().read_text())
+    if not command:
+        raise SetupError(Reason("no-kiosk-command", path=kiosk_unit_file()))
+
+    if packages:
+        add_packages(root, packages, manager, dry_run)
+        if not dry_run:
+            errors, _, _, (packages, manager) = preflight(unsupported)
+            if packages:
+                errors.append(Reason("packages-missing", names=", ".join(packages)))
+            if errors:
+                raise SetupError(*errors)
     kept_out = already      # a device now, so confirmed at an earlier install
     if gnome:
         try:
@@ -636,19 +866,7 @@ def install(dry_run, unsupported):
             if not dry_run:
                 raise
             kept_out = already = False      # PyGObject still to be installed
-    errors, warnings = graphics(kind, driver, unsupported)
-    if errors:
-        raise SetupError("\n".join(map(str, errors)))
-    for warning in warnings:
-        say(f"note: {warning}")
-    if warnings:
-        say("If the Edge is not a device after this, or after the next boot, an issue with "
-            "`./edge_setup.py status` is welcome.")
     old = [] if gnome else old_setup()
-
-    command = kiosk_exec(kiosk_unit_file().read_text())
-    if not command:
-        raise SetupError(f"Could not read the kiosk's command from {kiosk_unit_file()}.")
     touch = edge_hw.touch_devices()
 
     if not dry_run:
@@ -656,7 +874,7 @@ def install(dry_run, unsupported):
         # the pointer, so a password prompt after it would mean fetching
         # the pointer back from the Edge first (Omarchy, boot-service round).
         # GNOME gives it the keyboard as well.
-        sudo_first()
+        root.start()
     if already:
         say(f"The Edge on {connector} is already set up as a device; this updates the files.")
     elif kept_out:
@@ -666,7 +884,7 @@ def install(dry_run, unsupported):
     else:
         say(f"Found a Xeneon Edge on {connector} ({driver}).")
         if not confirm(connector, kiosk_python(command)):
-            raise SetupError("Cancelled. Nothing was changed.")
+            raise SetupError(Reason("cancelled"))
         say("Confirmed.")
 
     plan = [
@@ -696,7 +914,9 @@ def install(dry_run, unsupported):
         say("Dry run; install would:")
         for step in plan:
             say(f"  - {step}")
-        return 0
+        return front.done(Reason("dry-run"))
+
+    front.step("switching")
 
     copy_files()
 
@@ -708,18 +928,14 @@ def install(dry_run, unsupported):
     run(["systemctl", "--user", "try-restart", LOCK_UNIT_NAME], check=False)
 
     if gnome:
-        say("Now the touch rule, with sudo.")
-        run(["sudo", "bash", str(TARGET / "root-setup.sh"), "touch-install"])
+        root.run(TARGET, "touch-install")
         if not already:
             keep_gnome_setting(connector, True)
         run(["systemctl", "--user", "restart", KIOSK_UNIT])
         # With no reboot to come, the lock watcher would otherwise wait for
         # the next login.
         run(["systemctl", "--user", "restart", LOCK_UNIT_NAME])
-        say()
-        say(f"Done. GNOME keeps {connector} out of the desktop and the dashboard runs on it; "
-            "no reboot needed.")
-        return 0
+        return front.done(Reason("installed-gnome", connector=connector))
 
     # Older versions switched KDE's use of the touchscreen off, so touches
     # would not reach the desktop while cage ran. The shim's grab does that
@@ -729,29 +945,24 @@ def install(dry_run, unsupported):
         for device in touch:
             clear_kde_touch_switch_off(device)
 
-    say("Now the root part, with sudo.")
-    run(["sudo", "bash", str(TARGET / "root-setup.sh"), "install", connector])
+    root.run(TARGET, "install", connector)
     run(["systemctl", "--user", "restart", KIOSK_UNIT])
     # With no reboot to come, the lock watcher would otherwise wait for the
     # next login.
     run(["systemctl", "--user", "restart", LOCK_UNIT_NAME])
 
-    say()
     now = next((c for c in edge_hw.connectors() if c["name"] == connector), None)
-    if now is not None and now["nondesktop"]:
-        say("Updated." if already else
-            "Done. The Edge is a device now, with the dashboard on it; no reboot needed.")
-    else:
-        say("Done, but the Edge did not switch over now (see above). It does at the next "
-            "boot, or when you replug it.")
-    return 0
+    if now is None or not now["nondesktop"]:
+        return front.done(Reason("installed-later"))
+    return front.done(Reason("updated" if already else "installed"))
 
 
-def uninstall():
+def uninstall(root):
     method = installed_method()
     settings = dropin_settings(DROPIN.read_text()) if method else {}
     connector = settings.get("EDGE_CONNECTOR")
-    sudo_first()
+    root.start()
+    front.step("removing")
     run(["systemctl", "--user", "disable", "--now", LOCK_UNIT_NAME], check=False,
         capture_output=True)
     # The lease goes back before the Edge is taken into the desktop again
@@ -771,13 +982,11 @@ def uninstall():
         run(["systemctl", "--user", "daemon-reload"])
 
         if method == "mutter":
-            say("Now the touch rule, with sudo.")
-            run(["sudo", "bash", str(HERE / "root-setup.sh"), "touch-uninstall"])
+            root.run(HERE, "touch-uninstall")
         else:
             for device in edge_hw.touch_devices():
                 clear_kde_touch_switch_off(device)
-            say("Now the root part, with sudo.")
-            run(["sudo", "bash", str(HERE / "root-setup.sh"), "uninstall"])
+            root.run(HERE, "uninstall")
     finally:
         # As a window again, or, if this stopped half way (GNOME's Keep
         # Changes declined), as it was: on the lease, which needs the lock
@@ -794,20 +1003,13 @@ def uninstall():
         TARGET.rmdir()
     except OSError:
         pass
-    say()
     if method == "mutter":
-        say("Removed. The Edge is an ordinary monitor again.")
         elsewhere = gnome_saved_for_lease_elsewhere()
-        if elsewhere:
-            say(f"GNOME still keeps the Edge for lease on {', '.join(elsewhere)}, from "
-                "another port or set of monitors, so plugged in that way it stays dark. "
-                "Plug it in that way and switch it on in Settings > Displays, which saves "
-                "it as an ordinary monitor.")
-    elif any(c["connected"] and c["edge"] and c["nondesktop"] for c in edge_hw.connectors()):
-        say("Removed, but the Edge is still a device until you replug it or reboot.")
-    else:
-        say("Removed. The Edge is an ordinary monitor again.")
-    return 0
+        return front.done(Reason("removed"), [Reason("gnome-elsewhere", names=", ".join(elsewhere))]
+                          if elsewhere else [])
+    if any(c["connected"] and c["edge"] and c["nondesktop"] for c in edge_hw.connectors()):
+        return front.done(Reason("removed-later"))
+    return front.done(Reason("removed"))
 
 
 def status():
@@ -930,8 +1132,9 @@ def check(as_json):
 def copy_files():
     """This checkout's files into TARGET, and the shim built there."""
     TARGET.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
-        shutil.copy2(HERE / name, TARGET / name)
+    if HERE.resolve() != TARGET.resolve():
+        for name in FILES:
+            shutil.copy2(HERE / name, TARGET / name)
     run(["gcc", "-shared", "-fPIC", "-O2", "-Wall", "-o", str(TARGET / "lease_shim.so"),
          str(TARGET / "lease_shim.c"), "-ldl"])
 
@@ -958,27 +1161,52 @@ def update():
     return 0
 
 
-def main(argv):
-    args = argv[1:]
+def change(what, *args):
+    """install or uninstall, and how it ended, whichever way."""
+    root = front.root()
     try:
-        if args[:1] == ["install"] and set(args[1:]) <= {"--dry-run", "--unsupported"}:
-            return install("--dry-run" in args, "--unsupported" in args)
-        if args == ["uninstall"]:
-            return uninstall()
-        if args[:1] == ["check"] and args[1:] in ([], ["--json"]):
-            return check("--json" in args)
-        if args == ["status"]:
-            return status()
-        if args == ["update"]:
-            return update()
+        return what(root, *args)
+    except SetupError as e:
+        return front.failed(e)
+    except subprocess.CalledProcessError as e:
+        return front.failed(SetupError(Reason(
+            "step-failed", command=" ".join(map(str, e.cmd)), code=e.returncode)))
+    except Exception as e:
+        if not isinstance(front, Events):
+            raise
+        # The other program waits for an ending.
+        say(traceback.format_exc())
+        return front.failed(SetupError(Reason("unexpected", error=e)))
+    finally:
+        root.close()
+
+
+#: The commands, and what each takes.
+OPTIONS = {"install": {"--dry-run", "--unsupported", "--json", "--lang=en", "--lang=de"},
+           "uninstall": {"--json"}, "check": {"--json"}, "status": set(), "update": set()}
+
+
+def main(argv):
+    global front
+    command, options = (argv[1:2] or [None])[0], set(argv[2:])
+    if command not in OPTIONS or not options <= OPTIONS[command]:
+        print(__doc__, file=sys.stderr)
+        return 2
+    if command in ("install", "uninstall"):
+        if "--json" in options:
+            front = Events(sys.stdout, "de" if "--lang=de" in options else "en")
+        if command == "uninstall":
+            return change(uninstall)
+        return change(install, "--dry-run" in options, "--unsupported" in options)
+    try:
+        return {"check": lambda: check("--json" in options),
+                "status": status, "update": update}[command]()
     except SetupError as e:
         say(str(e))
         return 1
     except subprocess.CalledProcessError as e:
         say(f"failed: {' '.join(map(str, e.cmd))} (exit {e.returncode})")
         return 1
-    print(__doc__, file=sys.stderr)
-    return 2
 
 
 if __name__ == "__main__":

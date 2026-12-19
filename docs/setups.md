@@ -131,7 +131,7 @@ been tried. X11 sessions are not supported.
 
 | Driver | |
 |---|---|
-| amdgpu | tried, with KDE |
+| amdgpu | tried, with KDE and Hyprland |
 | i915 (Intel) | tried, with KDE, GNOME and Hyprland |
 | xe (Intel) | tried, with Hyprland |
 | nvidia | **not tried with the Edge on an NVIDIA port.** The installer stops there. A laptop with an NVIDIA GPU is fine when its ports hang off the Intel or AMD one, as they did on the Ubuntu laptop |

@@ -47,6 +47,7 @@ setups below, each with a real Edge. Expect rough edges on anything else.
 | Setup | Graphics | Comes up by itself | Switches live | Touch | Lock | Suspend | Replug | Notes | Report |
 |---|---|:-:|:-:|:-:|:-:|:-:|:-:|---|---|
 | **Fedora 45**, KDE Plasma 6.8 | AMD | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [Fedora](docs/setups.md#fedora) | [report](testing/REPORT-fedora-desktop-boot-service.md) |
+| **Fedora 45**, Hyprland 0.57 | AMD | ✅ | ² | ✅ | ² | ² | ² | [Hyprland](docs/setups.md#hyprland), [Fedora](docs/setups.md#fedora) | [report](testing/REPORT-fedora-hyprland.md) |
 | **Bazzite 45**, KDE Plasma 6.8 | AMD | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [Bazzite](docs/setups.md#bazzite) | [report](testing/REPORT-bazzite-2.md) |
 | **CachyOS**, KDE Plasma 6.8 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [CachyOS](docs/setups.md#cachyos) | [report](testing/REPORT-cachyos-boot-service.md) |
 | **CachyOS**, Hyprland 0.57 | Intel | ✅ ¹ | ¹ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [CachyOS](docs/setups.md#cachyos) | [report](testing/REPORT-cachyos-hyprland.md) |
@@ -62,6 +63,7 @@ setups below, each with a real Edge. Expect rough edges on anything else.
   dashboard is back after the unlock.
 - ¹ Tested with an older version, which needed a reboot to switch. The current
   one has been tried with Hyprland on Omarchy.
+- ² Not tried on this setup yet.
 
 Secure Boot can stay on: it was on for the Fedora KDE and the Ubuntu rounds
 ([notes](docs/setups.md#secure-boot)). All reports, with timings, are in

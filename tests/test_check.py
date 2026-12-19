@@ -61,6 +61,13 @@ class Look(unittest.TestCase):
         self.assertFalse(found["installed"])
         self.assertEqual(found["packages"], {"names": [], "command": [], "restart": False})
 
+    def test_tried_and_untried_pairs(self):
+        edge = [conn("DP-3", edge=True)]
+        self.assertEqual(self.look(edge, kind="hyprland")["notes"], [])
+        edge = [conn("DP-3", "xe", edge=True)]
+        self.assertEqual(ids(self.look(edge, kind="kde")["notes"]), ["service-untried"])
+        self.assertEqual(self.look(edge, kind="gnome")["notes"], [])
+
     def test_nvidia_on_the_other_monitors_is_fine(self):
         found = self.look([conn("DP-1", "nvidia"), conn("DP-2", "nvidia"),
                            conn("DP-4", "amdgpu", edge=True)])

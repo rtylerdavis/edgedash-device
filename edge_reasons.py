@@ -52,8 +52,10 @@ TEXTS = {
         "More than one Xeneon Edge is connected; this handles one.",
         "Es ist mehr als ein Xeneon Edge angeschlossen; unterstützt wird nur einer."),
     "nvidia": (
-        "The Edge hangs off an NVIDIA GPU; leasing from NVIDIA's driver has not been tried.",
-        "Der Edge hängt an einer NVIDIA-Grafikkarte; das Ausleihen vom NVIDIA-Treiber ist "
+        "The Edge hangs off an NVIDIA GPU. A short live try worked there once (KDE, "
+        "NVIDIA's open kernel module), but device mode itself has not been tried with it yet.",
+        "Der Edge hängt an einer NVIDIA-Grafikkarte. Ein kurzer Live-Versuch hat dort einmal "
+        "funktioniert (KDE, NVIDIAs offenes Kernelmodul), der Gerätemodus selbst ist damit aber "
         "noch nicht erprobt."),
     # These do not.
     "driver-untried": (

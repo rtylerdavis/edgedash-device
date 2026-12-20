@@ -55,7 +55,7 @@ setups below, each with a real Edge. Expect rough edges on anything else.
 | **Omarchy 4.6**, Hyprland 0.57 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [Omarchy](docs/setups.md#omarchy) | [report](testing/REPORT-omarchy-boot-service.md) |
 | **Ubuntu 26.04**, GNOME 50 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [GNOME](docs/setups.md#gnome), [Ubuntu](docs/setups.md#ubuntu) | [report](testing/REPORT-ubuntu-gnome-recheck.md) |
 | **Fedora 45**, GNOME 51 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [GNOME](docs/setups.md#gnome), [Fedora](docs/setups.md#fedora) | [report](testing/REPORT-fedora-gnome.md) |
-| Any, the Edge on an **NVIDIA** port | NVIDIA | not tried, [help wanted](docs/setups.md#help-try-it) | | | | | | [graphics](docs/setups.md#graphics) | |
+| Any, the Edge on an **NVIDIA** port | NVIDIA | a short live try passed on KDE, device mode not tried yet, [help wanted](docs/setups.md#help-try-it) | | | | | | [graphics](docs/setups.md#graphics) | |
 | **CachyOS**, GNOME | | not tried | | | | | | [GNOME](docs/setups.md#gnome) | |
 
 - **Comes up by itself:** after a reboot or a login, with no replug.
@@ -353,8 +353,9 @@ an `event` you don't know: a later version may have more.
 - **Packages** the check lists are installed without another question, so show
   them before someone starts the install. Where they need a restart first
   (`rpm-ostree`), install stops and says so.
-- **The code can also be typed on the Edge itself:** on Hyprland and GNOME the
-  code's window takes the keyboard. Each key arrives as `typing`, and after
+- **The code can also be typed on the Edge itself** where the code's window
+  gets the keyboard: on GNOME, and on Hyprland when the focus was on the
+  Edge. Each key arrives as `typing`, and after
   Enter the next `step` follows without an answer from you. `--lang=de` shows the words under the code in German.
 - **After the code it finishes what it began,** even when nobody reads its
   output any more. A service that starts it should do so in a scope of its

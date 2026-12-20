@@ -134,13 +134,18 @@ been tried. X11 sessions are not supported.
 | amdgpu | tried, with KDE and Hyprland |
 | i915 (Intel) | tried, with KDE, GNOME and Hyprland |
 | xe (Intel) | tried, with Hyprland |
-| nvidia | **not tried with the Edge on an NVIDIA port.** The installer stops there. A laptop with an NVIDIA GPU is fine when its ports hang off the Intel or AMD one, as they did on the Ubuntu laptop |
+| nvidia | **a live try passed, device mode itself not tried.** The installer stops there. A laptop with an NVIDIA GPU is fine when its ports hang off the Intel or AMD one, as they did on the Ubuntu laptop |
 
-NVIDIA's driver looks as if it could do it. Its
-[source](https://github.com/NVIDIA/open-gpu-kernel-modules) takes the
-kernel's EDID overrides, and it lends out VR headsets on Wayland since
-version 550. That is from reading, though, not from a test. If you have the
-Edge on an NVIDIA card, please [help try it](#help-try-it).
+The probe's live try passed all five steps with the Edge on an RTX 4070 Ti
+SUPER: KDE Plasma 6.8 on CachyOS, driver 620.85.02 with NVIDIA's open kernel
+module (2026-12-19, reported on
+[Edge Dash's issue #14](https://github.com/LabRaTox/EdgeDisplayWidgets/issues/14)). The driver took the EDID
+override, KDE lent the Edge out, cage drew on it with NVIDIA's own renderer,
+and touch arrived. A live try lasts seconds, though: a restart with the boot
+service, a suspend and a replug have not been tried, nor the closed kernel
+module, GNOME or Hyprland. Until they have, the installer stops unless it is
+run with `--unsupported`. If you have the Edge on an NVIDIA card, please
+[help try it](#help-try-it).
 
 ## Help try it
 

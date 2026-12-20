@@ -594,6 +594,15 @@ def confirm(connector, python):
     setsid = shutil.which("setsid")
     if setsid:
         cmd = [setsid, "-f", *cmd]
+    # The kiosk, full screen on the Edge as an ordinary window, would cover
+    # the code: Hyprland gives a new window on a screen without the focus
+    # neither the focus nor full screen, and puts it behind (CachyOS desktop,
+    # 2026-12-20, once the kiosk no longer took the focus). Stopped, it covers
+    # nothing; it is started again when the code is answered.
+    kiosk_was_running = run(["systemctl", "--user", "is-active", KIOSK_UNIT], check=False,
+                            capture_output=True).stdout.strip() == "active"
+    if kiosk_was_running:
+        run(["systemctl", "--user", "stop", KIOSK_UNIT], check=False, capture_output=True)
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL)
     window = Lines(proc.stdout.fileno())
@@ -665,12 +674,11 @@ def confirm(connector, python):
         except subprocess.TimeoutExpired:
             proc.kill()
         proc.stdout.close()
-        # Hyprland takes full screen from the kiosk on the Edge for the code
-        # window and does not give it back (testing/REPORT-omarchy.md); restarted, it
-        # places itself again. Not before the code is answered: a kiosk that
-        # took full screen back would cover the code.
-        run(["systemctl", "--user", "try-restart", KIOSK_UNIT], check=False,
-            capture_output=True)
+        # Whatever the answer: a confirmed install restarts it once more on
+        # the lease, and anything else leaves the dashboard as it was.
+        if kiosk_was_running:
+            run(["systemctl", "--user", "start", KIOSK_UNIT], check=False,
+                capture_output=True)
 
 
 # -- what install writes -----------------------------------------------------------------

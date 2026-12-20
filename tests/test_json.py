@@ -35,12 +35,18 @@ esac
 shift
 exec "$@"
 '''
-SYSTEMCTL = LOG + 'echo "systemctl says hello"\n'
+#: The kiosk is running unless $KIOSK says otherwise.
+SYSTEMCTL = LOG + '''\
+[ "$2" = is-active ] && { echo "${KIOSK:-active}"; exit 0; }
+echo "systemctl says hello"
+'''
 ROOT_SETUP = LOG + 'echo "the root part, $1"\nexit "${ROOT_EXIT:-0}"\n'
 #: Like identify.py: says where it is, and stays until its input closes.
 IDENTIFY = '''\
 import os
 import sys
+with open(os.environ["CALLS"], "a") as f:
+    f.write("identify.py\\n")
 with open(__file__ + ".args", "w") as f:
     f.write("\\n".join(sys.argv[1:]))
 print("shown DP-3", flush=True)
@@ -202,6 +208,32 @@ class Run(Computer):
         log = [e["line"] for e in self.events if e["event"] == "log"]
         self.assertIn("systemctl says hello", log)
         self.assertIn("the root part, install", log)
+
+    def test_the_dashboard_is_out_of_the_way_while_the_code_shows(self):
+        # Full screen on the Edge as a window, it covered the code window on
+        # Hyprland (CachyOS desktop, 2026-12-20).
+        kiosk = f"systemctl --user {{}} {setup.KIOSK_UNIT}".format
+        for typed, ending in (("417\n", "installed"), ("\n", "cancelled")):
+            with self.subTest(ending):
+                self.calls_file.unlink(missing_ok=True)
+                self.go("install", "--json", typed=typed)
+                order = self.calls("systemctl", "identify.py", "root-setup.sh")
+                shown = order.index("identify.py")
+                self.assertEqual(order[shown - 1:shown + 2],
+                                 [kiosk("stop"), "identify.py", kiosk("start")])
+                switched = order[shown + 2:]
+                if ending == "installed":
+                    self.assertLess(switched.index("root-setup.sh install DP-3"),
+                                    switched.index(kiosk("restart")))
+                else:
+                    self.assertEqual(self.failed(), ["cancelled"])
+                    self.assertEqual([c for c in switched if setup.KIOSK_UNIT in c], [])
+
+    def test_a_dashboard_that_was_not_running_is_not_started(self):
+        self.env["KIOSK"] = "inactive"
+        self.go("install", "--json", typed="\n")
+        self.assertEqual([c for c in self.calls("systemctl") if setup.KIOSK_UNIT in c],
+                         [f"systemctl --user is-active {setup.KIOSK_UNIT}"])
 
     def test_the_code_typed_on_the_edge_is_seen_live(self):
         (self.here / "identify.py.says").write_text(

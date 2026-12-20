@@ -8,8 +8,9 @@
     ./edge_setup.py update
 
 check says whether device mode can work on this computer, and why not if it
-cannot. It only reads, needs no password and opens no window, so another
-program can call it; --json is for that (README.md, "For other programs").
+cannot, and which version is installed. It only reads, needs no password and
+opens no window, so another program can call it; --json is for that
+(README.md, "For other programs").
 With --json, install and uninstall need no terminal either: they print what
 happens as JSON, one event per line, and the desktop's own password window
 asks for the password.
@@ -35,6 +36,7 @@ Standard library only, and on GNOME PyGObject. See README.md.
 import json
 import os
 import pathlib
+import re
 import secrets
 import select
 import shlex
@@ -43,6 +45,10 @@ import subprocess
 import sys
 import time
 import traceback
+
+#: This release. A program that installs device mode from a release compares
+#: it with the installed copy's (README.md, "From a release").
+VERSION = "0.1.0"
 
 HERE = pathlib.Path(__file__).resolve().parent
 # -I leaves the script's own folder off the module path.
@@ -1040,6 +1046,9 @@ def status():
     method = installed_method()
     connector = dropin_settings(DROPIN.read_text()).get("EDGE_CONNECTOR") if method else None
     active = edge_hw.active_override()
+    say(f"version:               {VERSION} here, "
+        + (f"{installed_version() or 'from before 0.1.0'} installed"
+           if (TARGET / "edge_setup.py").exists() else "none installed"))
     say(f"method:                {method or 'not installed'}"
         + {"mutter": " (GNOME's for-lease setting)", "edid": " (EDID override)"}.get(method, ""))
     say(f"files in {TARGET}:     "
@@ -1100,6 +1109,17 @@ def status():
     return run(["sudo", *part], check=False).returncode
 
 
+def installed_version(target=None):
+    """The version of the copy install made, or None: there is none, or it is
+    from before the numbered releases."""
+    try:
+        text = ((target or TARGET) / "edge_setup.py").read_text()
+    except OSError:
+        return None
+    found = re.search(r'^VERSION = "([^"]+)"$', text, re.MULTILINE)
+    return found.group(1) if found else None
+
+
 def look():
     """What `check --json` prints: whether device mode can work here, the
     reasons if not, what is untried, and what the install would add."""
@@ -1113,10 +1133,13 @@ def look():
     if edge and kind:
         for found, more in zip((errors, warnings), graphics(kind, edge["driver"], False)):
             found += more
+    installed = installed_method() is not None
     return {
         "format": CHECK_FORMAT,
+        "version": VERSION,
         "possible": not errors,
-        "installed": installed_method() is not None,
+        "installed": installed,
+        "installed_version": installed_version() if installed else None,
         "reasons": [reason.as_dict() for reason in errors],
         "notes": [reason.as_dict() for reason in warnings],
         "packages": {"names": packages,
@@ -1146,7 +1169,11 @@ def check(as_json):
     if found["packages"]["names"]:
         say(f"The install would add: {', '.join(found['packages']['names'])}"
             + (", which needs a restart first." if found["packages"]["restart"] else "."))
-    say(f"Device mode is {'' if found['installed'] else 'not '}installed.")
+    if found["installed"]:
+        say(f"Device mode is installed, version {found['installed_version'] or 'from before 0.1.0'}"
+            f" (this is {VERSION}).")
+    else:
+        say("Device mode is not installed.")
     return 0
 
 

@@ -146,6 +146,11 @@ cd edgedash-device
 ./edge_setup.py install
 ```
 
+Or take a numbered release from the
+[releases page](https://github.com/rtylerdavis/edgedash-device/releases):
+download the archive and `SHA256SUMS`, check it with `sha256sum -c SHA256SUMS`,
+unpack it, and run the same commands in its folder.
+
 The installer:
 
 1. checks the system, offers to install the packages it needs that are
@@ -256,6 +261,10 @@ It leaves the root part alone (the boot service and its copy of
 copy is older, it says so: then, or if `root-setup.sh` or the rules
 changed, run `install` again.
 
+From a release, unpack the new one and run `./edge_setup.py install` in it.
+With the Edge a device already it asks for no code, and it updates the root
+part too.
+
 ## Checking on it
 
 ```bash
@@ -300,8 +309,10 @@ prints:
 | Field | |
 |---|---|
 | `format` | 1, for install and uninstall too. New fields, reasons and steps don't change it |
+| `version` | this release, such as `0.1.0` |
 | `possible` | whether `install` would go ahead |
 | `installed` | whether device mode is installed |
+| `installed_version` | the installed copy's release, or null: not installed, or from before 0.1.0 |
 | `reasons` | why it isn't possible, all that were found |
 | `notes` | what hasn't been tried yet with this setup; it doesn't stop the install |
 | `packages` | what the install would add: their `names`, the `command`, and whether it needs a `restart` first |
@@ -367,6 +378,28 @@ an `event` you don't know: a later version may have more.
   in place already, and uninstall takes it back.
 - `install --json --dry-run` goes as far as the code, with no password, and
   changes nothing.
+
+### From a release
+
+A program that sets up device mode for its users, as Edge Dash's settings
+window is meant to, should take a numbered release rather than `main`:
+
+1. Download `edgedash-device-<version>.tar.gz` from
+   `https://github.com/rtylerdavis/edgedash-device/releases/download/v<version>/`.
+2. Compare its SHA-256 with the one the program carries in its own code. Each
+   release lists it, and so does `SHA256SUMS` beside the archive, but only a
+   value kept in the program itself guards against a changed download.
+3. Unpack it into a folder of its own. It makes `edgedash-device-<version>/`;
+   run `python3 edge_setup.py check --json` there, then `install --json`.
+
+When `check --json` gives an `installed_version` older than the release's
+`version`, `install --json` from the release updates the installed copy. With
+the Edge a device already it asks for no code: after the password it goes on
+to `switching` and ends with `done`, id `updated`. Uninstall works from the
+unpacked release or from the installed copy in `~/.local/share/edge-device`.
+
+The archive is `git archive` of the release's tag (`tools/release.sh`), so
+it can be built again from the tag and compared.
 
 ## Screenshots
 

@@ -4,9 +4,11 @@ import contextlib
 import io
 import json
 import pathlib
+import shutil
 import string
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -44,12 +46,14 @@ class Texts(unittest.TestCase):
 
 
 class Look(unittest.TestCase):
-    def look(self, connectors, kind="kde", errors=(), packages=((), "pacman"), installed=None):
+    def look(self, connectors, kind="kde", errors=(), packages=((), "pacman"), installed=None,
+             copy="0.1.0"):
         found = list(errors), [], kind, (list(packages[0]), packages[1])
         with mock.patch.object(setup, "preflight", return_value=found), \
                 mock.patch.object(setup.edge_hw, "connectors", return_value=connectors), \
                 mock.patch.object(setup.edge_hw, "active_override", return_value=None), \
-                mock.patch.object(setup, "installed_method", return_value=installed):
+                mock.patch.object(setup, "installed_method", return_value=installed), \
+                mock.patch.object(setup, "installed_version", return_value=copy):
             return setup.look()
 
     def test_a_tried_setup(self):
@@ -113,6 +117,31 @@ class Look(unittest.TestCase):
     def test_installed(self):
         self.assertTrue(self.look([conn("DP-3", edge=True)], installed="edid")["installed"])
 
+    def test_versions(self):
+        edge = [conn("DP-3", edge=True)]
+        found = self.look(edge, installed="edid", copy="0.0.9")
+        self.assertEqual((found["version"], found["installed_version"]),
+                         (setup.VERSION, "0.0.9"))
+        # Installed before the numbered releases, or not at all.
+        self.assertIsNone(self.look(edge, installed="edid", copy=None)["installed_version"])
+        self.assertIsNone(self.look(edge, installed=None)["installed_version"])
+
+
+class Version(unittest.TestCase):
+    def test_the_installed_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp)
+            self.assertIsNone(setup.installed_version(target))
+            (target / "edge_setup.py").write_text('"""An older one."""\nimport os\n')
+            self.assertIsNone(setup.installed_version(target))
+            shutil.copy2(ROOT / "edge_setup.py", target / "edge_setup.py")
+            self.assertEqual(setup.installed_version(target), setup.VERSION)
+
+    def test_the_changelog_has_this_version_first(self):
+        sections = [line.split()[1] for line in (ROOT / "CHANGELOG.md").read_text().splitlines()
+                    if line.startswith("## ")]
+        self.assertEqual(sections[0], setup.VERSION)
+
 
 class Install(unittest.TestCase):
     """The install stops for the same reasons, before it asks or changes anything."""
@@ -174,7 +203,8 @@ class Check(unittest.TestCase):
 
     def test_the_fields_the_readme_promises(self):
         found = json.loads(self.check("--json"))
-        self.assertEqual(set(found), {"format", "possible", "installed", "reasons", "notes",
+        self.assertEqual(set(found), {"format", "version", "possible", "installed",
+                                      "installed_version", "reasons", "notes",
                                       "packages", "desktop", "connector", "driver"})
         readme = (ROOT / "README.md").read_text()
         for name in found:

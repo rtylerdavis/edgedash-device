@@ -1,4 +1,6 @@
 __pycache__/
+# Release archives, from tools/release.sh.
+dist/
 *.py[co]
 # Built at install time, and an EDID carries the monitor's serial number.
 *.so

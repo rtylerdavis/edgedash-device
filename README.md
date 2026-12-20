@@ -50,6 +50,7 @@ setups below, each with a real Edge. Expect rough edges on anything else.
 | **Fedora 45**, Hyprland 0.57 | AMD | ✅ | ² | ✅ | ² | ² | ² | [Hyprland](docs/setups.md#hyprland), [Fedora](docs/setups.md#fedora) | [report](testing/REPORT-fedora-hyprland.md) |
 | **Bazzite 45**, KDE Plasma 6.8 | AMD | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [Bazzite](docs/setups.md#bazzite) | [report](testing/REPORT-bazzite-2.md) |
 | **CachyOS**, KDE Plasma 6.8 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [CachyOS](docs/setups.md#cachyos) | [report](testing/REPORT-cachyos-boot-service.md) |
+| **CachyOS**, Hyprland 0.57 | AMD | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [CachyOS](docs/setups.md#cachyos) | [report](testing/REPORT-cachyos-desktop.md) |
 | **CachyOS**, Hyprland 0.57 | Intel | ✅ ¹ | ¹ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [CachyOS](docs/setups.md#cachyos) | [report](testing/REPORT-cachyos-hyprland.md) |
 | **Omarchy 4.6**, Hyprland 0.57 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [Omarchy](docs/setups.md#omarchy) | [report](testing/REPORT-omarchy-boot-service.md) |
 | **Ubuntu 26.04**, GNOME 50 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [GNOME](docs/setups.md#gnome), [Ubuntu](docs/setups.md#ubuntu) | [report](testing/REPORT-ubuntu-gnome-recheck.md) |
@@ -65,7 +66,7 @@ setups below, each with a real Edge. Expect rough edges on anything else.
   one has been tried with Hyprland on Omarchy.
 - ² Not tried on this setup yet.
 
-Secure Boot can stay on: it was on for the Fedora KDE and the Ubuntu rounds
+Secure Boot can stay on: it was on for the Fedora KDE, the CachyOS Hyprland desktop and the Ubuntu rounds
 ([notes](docs/setups.md#secure-boot)). All reports, with timings, are in
 [testing/](testing/).
 

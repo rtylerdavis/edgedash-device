@@ -176,7 +176,8 @@ stops at the first step helps as much as one that gets through.
 
 It can stay on. The installer adds no kernel module, and nothing it sets is
 blocked by the kernel's lockdown. Tried on Fedora with KDE, where it covers
-the boot service, and on Ubuntu with GNOME.
+the boot service, on CachyOS with Hyprland (systemd-boot, own keys), and on
+Ubuntu with GNOME.
 
 ## The Edge alone on a GPU
 

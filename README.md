@@ -384,7 +384,9 @@ swipe to the page you want.
 
 By default the Edge goes dark while the session is locked. If your Edge Dash
 has a `lock_screen` setting that is switched on, the kiosk keeps running and
-shows that lock screen itself, and the watcher only applies its quiet hours:
+shows that lock screen itself. While the session is locked, the watcher keeps
+the file `$XDG_RUNTIME_DIR/edge-device/locked` for it to go by, since not every
+desktop sends a signal. Apart from that the watcher only applies the quiet hours:
 then the Edge goes dark after `quiet_off_minutes` of being locked, and comes
 back when they end.
 

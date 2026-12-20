@@ -1134,6 +1134,29 @@ def lock_source():
     return None
 
 
+def locked_file():
+    """The file that is there while the session is locked, for the dashboard."""
+    return pathlib.Path(os.environ["XDG_RUNTIME_DIR"], "edge-device", "locked")
+
+
+def tell_locked(locked):
+    """Keep locked_file() up to date.
+
+    The dashboard's own lock screen goes by it. It could ask the desktop, but
+    not every desktop says it there: with hyprlock next to Noctalia, only
+    Hyprland itself knows, and the kiosk inside cage cannot ask Hyprland.
+    """
+    try:
+        path = locked_file()
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        if locked:
+            path.touch()
+        else:
+            path.unlink(missing_ok=True)
+    except (OSError, KeyError) as e:
+        log(f"cannot tell the dashboard about the lock: {e}")
+
+
 def lock_watch():
     """The Edge while the session is locked: dark, or the lock screen on a schedule.
 
@@ -1148,8 +1171,8 @@ def lock_watch():
     blank()) and releases the lease, and the Edge goes to standby.
 
     With it on, the kiosk keeps running and shows the lock screen itself (it
-    follows the screen locker on its own and unloads the dashboard). This
-    then only applies the quiet hours: there, once the session has been
+    follows the screen locker and locked_file(), and unloads the dashboard).
+    This then only applies the quiet hours: there, once the session has been
     locked for the set time, the kiosk is stopped as above; when they end
     with the session still locked, it is started again, on the lock screen.
 
@@ -1195,6 +1218,7 @@ def lock_watch():
             "'Checking on it' in README.md.")
         return NO_LOCK_SOURCE
     locked = source.locked
+    tell_locked(locked)
     apply()
     log(f"watching the screen locker ({source.name})")
     sleep = sleep_watch()
@@ -1231,6 +1255,7 @@ def lock_watch():
             if now_locked and not locked:
                 locked_since = datetime.datetime.now()
             locked = now_locked
+            tell_locked(locked)
             apply()
     log(f"{source.name} went away")
     if sleep is not None:

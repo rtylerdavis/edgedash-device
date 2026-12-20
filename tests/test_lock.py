@@ -8,8 +8,10 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -220,8 +222,17 @@ class Suspend(unittest.TestCase):
     """lock_watch() with fake sources: the sleep batches come first, then the
     lock's, then the lock source goes away and lock_watch() returns."""
 
+    def setUp(self):
+        # Never the real one: a dashboard that runs here would follow it.
+        runtime = tempfile.TemporaryDirectory()
+        self.addCleanup(runtime.cleanup)
+        environment = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+
     def watch(self, sleep_batches, lock_batches=(), locked=False, kiosk_active=True):
         events = []
+        self.told = []              # was the "locked" file there, at each systemctl call
         lock = FakeSource("lock", events, locked)
         sleep = FakeSource("sleep", events)
         sleep.then = lambda: lock.feed(*lock_batches, None)
@@ -229,6 +240,7 @@ class Suspend(unittest.TestCase):
         sleep.feed(*sleep_batches)
 
         def fake_run(args, **_kwargs):
+            self.told.append((args[2], dev.locked_file().exists()))
             if args[2] != "is-active":
                 events.append(args[2])
             return subprocess.CompletedProcess(args, 0 if kiosk_active else 3, "", "")
@@ -254,6 +266,31 @@ class Suspend(unittest.TestCase):
     def test_nothing_to_stop(self):
         self.assertEqual(self.watch([[True, False]], kiosk_active=False),
                          [("sleep", [True, False]), "release", "take"])
+
+
+class LockedFile(Suspend):
+    """The file the dashboard's own lock screen goes by."""
+
+    def test_there_while_locked(self):
+        self.watch([[]], [[True], [False]])
+        self.assertEqual(self.told, [("is-active", True), ("stop", True), ("start", False)])
+        self.assertFalse(dev.locked_file().exists())
+
+    def test_a_session_locked_already(self):
+        self.watch([[]], locked=True)
+        self.assertEqual(self.told, [("is-active", True), ("stop", True)])
+        self.assertTrue(dev.locked_file().exists())
+
+    def test_one_left_behind_goes_away(self):
+        dev.locked_file().parent.mkdir()
+        dev.locked_file().touch()
+        self.watch([[]])
+        self.assertFalse(dev.locked_file().exists())
+
+    def test_without_a_place_for_it_the_watcher_goes_on(self):
+        del os.environ["XDG_RUNTIME_DIR"]
+        with mock.patch.object(dev, "locked_file", side_effect=KeyError("XDG_RUNTIME_DIR")):
+            dev.tell_locked(True)
 
 
 class NoLockSource(unittest.TestCase):

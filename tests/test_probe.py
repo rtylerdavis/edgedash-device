@@ -103,6 +103,7 @@ qt.qpa.wayland: Failed to initialize graphics backend
     def test_cage_lines(self):
         self.assertEqual([x.split("] ")[-1] for x in probe.cage_lines(self.LOG)],
                          ["--- as device mode draws it", "GL renderer: NVIDIA GeForce RTX 4070",
+                          "event3: opening input device failed (Permission denied).",
                           "connector DP-3: Atomic commit failed: Invalid argument",
                           "qt.qpa.wayland: Failed to initialize graphics backend"])
 

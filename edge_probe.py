@@ -168,13 +168,13 @@ def scrub(text, words):
 
 def cage_lines(log):
     """What matters of cage's log: errors, what it runs on, and the app's own
-    complaints. Not the lists of extensions, nor what a lease always brings:
-    no master to drop, and every input device refused but the touchscreen."""
+    complaints. Not the lists of extensions, nor what a lease always brings,
+    such as no master to drop."""
     out = []
     for line in log.splitlines():
         quiet = re.search(r"\[(INFO|DEBUG)\]", line)
         if (quiet and not re.search(r"GL (vendor|renderer):", line)) or re.search(
-                r"Permission denied|drop master|lease_manager|read-only DRM FD", line):
+                r"drop master|lease_manager|read-only DRM FD", line):
             continue
         if line.strip():
             out.append(line[:300])

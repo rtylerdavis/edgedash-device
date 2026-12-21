@@ -22,6 +22,8 @@
  *    leaves out the controller's mouse emulation. Without EDGE_TOUCH_IDS
  *    every input device is refused. The test looks at the device that was
  *    opened, not at the path, so links and relative paths cannot get past it.
+ *    libinput is also told that the refused ones belong to another seat, so
+ *    cage passes over them instead of logging an error for each.
  *
  * 4. The touchscreen that cage may open is grabbed (EVIOCGRAB), so its
  *    events go to cage alone and the desktop, which keeps the device open
@@ -138,6 +140,29 @@ static int guard_input(int fd)
 	close(fd);
 	errno = EACCES;
 	return -1;
+}
+
+/* libudev's, which libinput brings along. */
+struct udev_device;
+
+/* A device's udev property. libinput asks for the seat before anything else
+ * and leaves out a device of another seat without a word, so that is what it
+ * hears about every input device but the Edge's touchscreen. This only keeps
+ * the log readable: guard_input() is what keeps cage off them. */
+const char *udev_device_get_property_value(struct udev_device *device, const char *key)
+{
+	static const char *(*real)(struct udev_device *, const char *);
+	static dev_t (*get_devnum)(struct udev_device *);
+	if (!real) {
+		get_devnum = dlsym(RTLD_NEXT, "udev_device_get_devnum");
+		real = dlsym(RTLD_NEXT, "udev_device_get_property_value");
+	}
+	if (device && key && get_devnum && strcmp(key, "ID_SEAT") == 0) {
+		dev_t number = get_devnum(device);
+		if (major(number) == INPUT_MAJOR && !is_edge_touchscreen(minor(number)))
+			return "edge-refused";
+	}
+	return real(device, key);
 }
 
 static mode_t mode_arg(int flags, va_list ap)

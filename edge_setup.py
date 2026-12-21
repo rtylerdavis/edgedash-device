@@ -21,8 +21,7 @@ restarts it, with no root part: after a git pull, for example.
 install finds the Edge by its EDID, shows a code full screen on it and asks
 for that code, so nothing changes until a person has seen which screen it
 is. --dry-run stops after that and prints what install would do.
---unsupported skips the distribution, desktop and GPU checks, for testing
-elsewhere.
+--unsupported goes ahead on a desktop that has not been tried, for testing.
 
 On KDE and Hyprland the Edge is kept out of the desktop by an EDID override,
 which a boot service puts in place before any login, with nothing on the
@@ -74,7 +73,8 @@ DESKTOPS = {"kde": "KDE Plasma", "hyprland": "Hyprland", "gnome": "GNOME"}
 #: Where the boot service has been tried, as desktop and GPU driver. Before
 #: it, the override went on the kernel command line, which KDE and Hyprland
 #: ran with on amdgpu, i915 and xe (testing/).
-SERVICE_TRIED = {("kde", "amdgpu"), ("kde", "i915"), ("hyprland", "amdgpu"), ("hyprland", "xe")}
+SERVICE_TRIED = {("kde", "amdgpu"), ("kde", "i915"), ("kde", "nvidia"),
+                 ("hyprland", "amdgpu"), ("hyprland", "xe")}
 #: The service's copy of edge_hw.py (root-setup.sh's LIB).
 SERVICE_HW = pathlib.Path("/usr/local/lib/xeneon-edge/edge_hw.py")
 #: What older versions set up for the kernel command line, which install
@@ -116,7 +116,8 @@ GNOME_MIN = 48
 MONITORS_XML = CONFIG / "monitors.xml"
 #: How long GNOME's "keep these display settings?" may wait for an answer.
 KEEP_SECONDS = 40
-#: GPU drivers it has been tried with; nvidia is refused, others warned about.
+#: GPU drivers it has been tried with; others are warned about, and so is
+#: nvidia, which one computer has tried.
 DRIVERS_TRIED = {"amdgpu", "i915", "xe"}
 #: The shape of what --json prints. A new field, reason or step does not
 #: change it; one that goes away or means something else does.
@@ -555,18 +556,18 @@ def find_edge(connectors, active):
     return edge, bool(edge["nondesktop"] and active == edge["name"])
 
 
-def graphics(kind, driver, unsupported):
-    """Reasons about the GPU the Edge is on: ones that stop the install, and
-    ones that do not."""
-    errors, warnings = [], []
-    if driver == "nvidia" and not unsupported:
-        errors.append(Reason("nvidia"))
+def graphics(kind, driver):
+    """What is untried or little tried about the GPU the Edge is on. None of
+    it stops the install."""
+    notes = []
+    if driver == "nvidia":
+        notes.append(Reason("nvidia"))
     elif driver not in DRIVERS_TRIED:
-        warnings.append(Reason("driver-untried", driver=driver))
-    if not errors and kind != "gnome" and (kind, driver) not in SERVICE_TRIED:
-        warnings.append(Reason("service-untried", tried=", ".join(
+        notes.append(Reason("driver-untried", driver=driver))
+    if kind != "gnome" and (kind, driver) not in SERVICE_TRIED:
+        notes.append(Reason("service-untried", tried=", ".join(
             f"{DESKTOPS[k]} ({d})" for k, d in sorted(SERVICE_TRIED))))
-    return errors, warnings
+    return notes
 
 
 # -- the confirmation ----------------------------------------------------------------
@@ -862,12 +863,10 @@ def install(root, dry_run, unsupported):
 
     edge, already = find_edge(edge_hw.connectors(), edge_hw.active_override())
     connector, driver = edge["name"], edge["driver"]
-    errors, warnings = graphics(kind, driver, unsupported)
-    if errors:
-        raise SetupError(*errors)
-    for warning in warnings:
-        say(f"note: {warning}")
-    if warnings:
+    notes = graphics(kind, driver)
+    for note in notes:
+        say(f"note: {note}")
+    if notes:
         say("If the Edge is not a device after this, or after the next boot, an issue with "
             "`./edge_setup.py status` is welcome.")
     command = kiosk_exec(kiosk_unit_file().read_text())
@@ -1131,8 +1130,7 @@ def look():
         errors.append(e.args[0])
     # The desktop's own reason says enough when it is an untried one.
     if edge and kind:
-        for found, more in zip((errors, warnings), graphics(kind, edge["driver"], False)):
-            found += more
+        warnings += graphics(kind, edge["driver"])
     installed = installed_method() is not None
     return {
         "format": CHECK_FORMAT,

@@ -6,7 +6,7 @@ What is different on each setup, and what to do about it. The
 
 **Desktops:** [KDE Plasma](#kde-plasma), [GNOME](#gnome), [Hyprland](#hyprland), [others](#other-desktops)
 **Distributions:** [Fedora](#fedora), [Bazzite](#bazzite), [Ubuntu](#ubuntu), [CachyOS](#cachyos), [Omarchy](#omarchy)
-**Hardware:** [graphics](#graphics), [Secure Boot](#secure-boot), [the Edge alone on a GPU](#the-edge-alone-on-a-gpu)
+**Hardware:** [graphics](#graphics), [NVIDIA](#nvidia), [Secure Boot](#secure-boot), [the Edge alone on a GPU](#the-edge-alone-on-a-gpu)
 **Not listed?** [Help try it](#help-try-it)
 
 | | KDE Plasma and Hyprland | GNOME 48 and later |
@@ -134,18 +134,31 @@ been tried. X11 sessions are not supported.
 | amdgpu | tried, with KDE and Hyprland |
 | i915 (Intel) | tried, with KDE, GNOME and Hyprland |
 | xe (Intel) | tried, with Hyprland |
-| nvidia | **a live try passed, device mode itself not tried.** The installer stops there. A laptop with an NVIDIA GPU is fine when its ports hang off the Intel or AMD one, as they did on the Ubuntu laptop |
+| nvidia | tried, with KDE, on one computer: see [NVIDIA](#nvidia) |
 
-The probe's live try passed all five steps with the Edge on an RTX 4070 Ti
+### NVIDIA
+
+This is about the Edge's own port. A computer with an NVIDIA card is an
+ordinary AMD or Intel setup when the Edge is on the processor's graphics.
+
+Heiko, who makes Edge Dash, installed 0.1.0 with the Edge on an RTX 4070 Ti
 SUPER: KDE Plasma 6.8 on CachyOS, driver 620.85.02 with NVIDIA's open kernel
-module (2026-12-19, reported on
-[Edge Dash's issue #14](https://github.com/LabRaTox/EdgeDisplayWidgets/issues/14)). The driver took the EDID
-override, KDE lent the Edge out, cage drew on it with NVIDIA's own renderer,
-and touch arrived. A live try lasts seconds, though: a restart with the boot
-service, a suspend and a replug have not been tried, nor the closed kernel
-module, GNOME or Hyprland. Until they have, the installer stops unless it is
-run with `--unsupported`. If you have the Edge on an NVIDIA card, please
-[help try it](#help-try-it).
+module (2026-12-21,
+[the results](https://github.com/LabRaTox/EdgeDisplayWidgets/issues/14#issuecomment-7921233101)).
+Install and uninstall without a restart, touch, the lock, a suspend and a
+restart all worked as on AMD. Not tried yet: a replug, the closed kernel
+module, and GNOME or Hyprland. The installer goes ahead and says that this is
+little tried.
+
+- **With graphics in the processor as well,** Edge Dash before 1.9.2 draws the
+  dashboard there while cage shows it from the NVIDIA card, and opening the
+  page overview left pixel errors. From 1.9.2 on it stays on the NVIDIA card.
+  Before that, choose NVIDIA in its settings window under System, Display.
+- `Flip event timeout` in the kernel log comes from NVIDIA's driver, and shows
+  up without device mode too.
+
+If you have the Edge on an NVIDIA card, please tell us how it goes, or
+[help try it](#help-try-it) with one of the setups above.
 
 ## Help try it
 

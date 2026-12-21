@@ -50,12 +50,14 @@ setups below, each with a real Edge. Expect rough edges on anything else.
 | **Fedora 45**, Hyprland 0.57 | AMD | ✅ | ² | ✅ | ² | ² | ² | [Hyprland](docs/setups.md#hyprland), [Fedora](docs/setups.md#fedora) | [report](testing/REPORT-fedora-hyprland.md) |
 | **Bazzite 45**, KDE Plasma 6.8 | AMD | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [Bazzite](docs/setups.md#bazzite) | [report](testing/REPORT-bazzite-2.md) |
 | **CachyOS**, KDE Plasma 6.8 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [CachyOS](docs/setups.md#cachyos) | [report](testing/REPORT-cachyos-boot-service.md) |
+| **CachyOS**, KDE Plasma 6.8 | AMD | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [KDE](docs/setups.md#kde-plasma), [CachyOS](docs/setups.md#cachyos) | [Heiko's](https://github.com/LabRaTox/EdgeDisplayWidgets/issues/14#issuecomment-7921233101) |
+| **CachyOS**, KDE Plasma 6.8 | **NVIDIA** | ✅ | ✅ | ✅ | ✅ | ✅ | ² | [NVIDIA](docs/setups.md#nvidia), [KDE](docs/setups.md#kde-plasma) | [Heiko's](https://github.com/LabRaTox/EdgeDisplayWidgets/issues/14#issuecomment-7921233101) |
 | **CachyOS**, Hyprland 0.57 | AMD | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [CachyOS](docs/setups.md#cachyos) | [report](testing/REPORT-cachyos-desktop.md) |
 | **CachyOS**, Hyprland 0.57 | Intel | ✅ ¹ | ¹ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [CachyOS](docs/setups.md#cachyos) | [report](testing/REPORT-cachyos-hyprland.md) |
 | **Omarchy 4.6**, Hyprland 0.57 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [Hyprland](docs/setups.md#hyprland), [Omarchy](docs/setups.md#omarchy) | [report](testing/REPORT-omarchy-boot-service.md) |
 | **Ubuntu 26.04**, GNOME 50 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [GNOME](docs/setups.md#gnome), [Ubuntu](docs/setups.md#ubuntu) | [report](testing/REPORT-ubuntu-gnome-recheck.md) |
 | **Fedora 45**, GNOME 51 | Intel | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [GNOME](docs/setups.md#gnome), [Fedora](docs/setups.md#fedora) | [report](testing/REPORT-fedora-gnome.md) |
-| Any, the Edge on an **NVIDIA** port | NVIDIA | a short live try passed on KDE, device mode not tried yet, [help wanted](docs/setups.md#help-try-it) | | | | | | [graphics](docs/setups.md#graphics) | |
+| GNOME or Hyprland | **NVIDIA** | not tried, [help wanted](docs/setups.md#help-try-it) | | | | | | [NVIDIA](docs/setups.md#nvidia) | |
 | **CachyOS**, GNOME | | not tried | | | | | | [GNOME](docs/setups.md#gnome) | |
 
 - **Comes up by itself:** after a reboot or a login, with no replug.
@@ -73,8 +75,8 @@ Secure Boot can stay on: it was on for the Fedora KDE, the CachyOS Hyprland desk
 The installer works on **KDE Plasma and Hyprland** on any distribution with
 systemd, and on **GNOME 48 or later** on any distribution. It does not touch
 the boot loader, so image-based systems such as Bazzite work the same way. It
-stops on other desktops unless you pass `--unsupported`, on a kernel built
-without EDID override support, and when an NVIDIA GPU drives the Edge.
+stops on other desktops unless you pass `--unsupported`, and on a kernel built
+without EDID override support.
 
 ## How it works
 
@@ -289,9 +291,8 @@ offer it; applying its display settings again` is expected (see the
 [GNOME notes](docs/setups.md#gnome)).
 
 Harmless lines in the kiosk log: `Failed to drop master`, `failed to get
-read-only DRM FD`, `Failed to create wlr_drm_lease_manager_v1`, the Xwayland
-socket errors, and `Permission denied` for every input device except the
-touchscreen (cage is meant not to get them).
+read-only DRM FD`, `Failed to create wlr_drm_lease_manager_v1`, and the Xwayland
+socket errors.
 
 ## For other programs
 
@@ -323,7 +324,7 @@ Each reason and note has a fixed `id` and its `text` in `en` and `de`, so a
 program can show one it doesn't know yet:
 
 ```json
-{"id": "nvidia", "text": {"en": "The Edge hangs off an NVIDIA GPU; ...", "de": "..."}}
+{"id": "nvidia", "text": {"en": "The Edge is connected to an NVIDIA graphics card. ...", "de": "..."}}
 ```
 
 The texts are in `edge_reasons.py`.

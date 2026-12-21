@@ -78,11 +78,14 @@ class Look(unittest.TestCase):
         self.assertTrue(found["possible"])
         self.assertEqual(found["notes"], [])
 
-    def test_the_edge_on_nvidia_is_not(self):
-        found = self.look([conn("DP-1"), conn("DP-4", "nvidia", edge=True)])
-        self.assertFalse(found["possible"])
-        self.assertEqual(ids(found["reasons"]), ["nvidia"])
-        self.assertEqual(found["notes"], [])
+    def test_the_edge_on_nvidia_is_a_note(self):
+        edge = [conn("DP-1"), conn("DP-4", "nvidia", edge=True)]
+        found = self.look(edge)
+        self.assertTrue(found["possible"])
+        self.assertEqual((ids(found["reasons"]), ids(found["notes"])), ([], ["nvidia"]))
+        self.assertEqual(ids(self.look(edge, kind="hyprland")["notes"]),
+                         ["nvidia", "service-untried"])
+        self.assertEqual(ids(self.look(edge, kind="gnome")["notes"]), ["nvidia"])
 
     def test_an_untried_driver_is_only_a_note(self):
         found = self.look([conn("DP-1", "nouveau", edge=True)], kind="gnome")
@@ -156,9 +159,6 @@ class Install(unittest.TestCase):
                 self.assertRaises(setup.SetupError) as caught:
             setup.install(setup.Sudo(), False, False)
         return str(caught.exception)
-
-    def test_the_edge_on_nvidia(self):
-        self.assertIn("NVIDIA GPU", self.refused([conn("DP-4", "nvidia", edge=True)]))
 
     def test_no_edge(self):
         self.assertIn("(connected: DP-1 (OFFICE))", self.refused([conn("DP-1", model="OFFICE")]))

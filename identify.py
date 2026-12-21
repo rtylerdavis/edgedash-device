@@ -33,6 +33,8 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QRasterWindo
 #: How long after showing the window to ask which screen it is on. Qt learns
 #: that from the compositor once the surface is mapped.
 SETTLE_MS = 800
+#: How often to look whether the window is full screen, and ask again if not.
+FULL_SCREEN_MS = 150
 #: What to do with the code, when an install from a terminal asks for it.
 HINT = ("If this is your Xeneon Edge, type this code and press Enter, here or in the\n"
         "installer's terminal. This screen then becomes the dashboard device. "
@@ -48,6 +50,9 @@ class CodeWindow(QRasterWindow):
         super().__init__()
         self.code, self.hint = code, hint
         self.typed = ""
+        # Hyprland puts the pointer in the middle of the Edge when the window
+        # opens there, on top of the code.
+        self.setCursor(Qt.CursorShape.BlankCursor)
 
     def paintEvent(self, _event):
         p = QPainter(self)
@@ -104,6 +109,17 @@ def main():
     window.setScreen(screen)
     window.setGeometry(screen.geometry())
     window.showFullScreen()
+
+    # Hyprland opens a window without the focus and as a tile while a panel
+    # has the keyboard, and the desktop's password window, just answered, is
+    # one that may still be fading out. Asked again, it makes it full screen.
+    def keep_full_screen():
+        if window.isExposed() and not window.windowStates() & Qt.WindowState.WindowFullScreen:
+            window.showFullScreen()
+
+    full_screen = QTimer()
+    full_screen.timeout.connect(keep_full_screen)
+    full_screen.start(FULL_SCREEN_MS)
 
     def check():
         # A compositor is free to ignore the requested output; the person

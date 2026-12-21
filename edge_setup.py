@@ -47,7 +47,7 @@ import traceback
 
 #: This release. A program that installs device mode from a release compares
 #: it with the installed copy's (README.md, "From a release").
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 HERE = pathlib.Path(__file__).resolve().parent
 # -I leaves the script's own folder off the module path.
